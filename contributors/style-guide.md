@@ -65,7 +65,7 @@ The sections below explain the house rules in full.
 - Write placeholders as `<lowercase-hyphenated>` and explain each one. See [Placeholders](#placeholders).
 - Don't show a shell prompt. Put output in its own block. See [Commands and output](#commands-and-output).
 - Use `$[prodname]` and the other variables in body text. See [Variables and partials](#variables-and-partials).
-- Write ventilated prose: one sentence per line in the source. See [Source formatting](#source-formatting).
+- Write ventilated prose: one sentence per line in the source. This rule sets the line breaks, not the sentence length, so paragraphs must still flow. See [Source formatting](#source-formatting).
 
 **Admonitions**
 
@@ -142,6 +142,12 @@ The reader sees the rendered page, where line breaks inside a paragraph don't sh
 
 The rule applies to prose and to list items.
 Leave fenced code blocks, table rows, headings, and `:::` markers alone.
+
+The rule is about where lines break, not how you write.
+Write each paragraph as you would if it weren't ventilated, and then put each sentence on its own line.
+Because the rendered page joins the lines back into a paragraph, the sentences still have to read as one.
+Join closely related ideas in one sentence, link sentences with words such as *so*, *because*, and *instead*, and vary their length.
+A paragraph of short sentences that each stand alone reads as a list with the bullets removed.
 
 Don't reflow paragraphs you didn't write.
 A pull request that changes the line breaks in an unrelated paragraph is hard to review.
@@ -425,3 +431,4 @@ A *Vale* tag means the linter enforces it.
 | Date | Change |
 |---|---|
 | 2026-11-06 | First version. Replaces the 2022 and 2024 Google Docs drafts. |
+| 2026-12-01 | Ventilated prose sets line breaks, not sentence length. Paragraphs must still flow. |
