@@ -1,40 +1,37 @@
 const releases = require('./releases.json');
-const componentImage = require('../src/components/utils/componentImage');
+const componentImage = require('../../src/components/utils/componentImage');
 
 const variables = {
-  releaseTitle: 'master',
-  helmPre: 'master'.includes('-') ? ' --devel' : '',
+  releaseTitle: 'v3.24.0-3.0',
+  helmPre: 'v3.24.0-3.0'.includes('-') ? ' --devel' : '',
   prodname: 'Calico Enterprise',
   prodnamedash: 'calico-enterprise',
-  version: 'master',
+  version: 'v3.24',
   openSourceVersion: releases[0].calico.minor_version.slice(1),
-  baseUrl: '/calico-enterprise/next',
-  filesUrl: 'https://downloads.tigera.io/ee/master',
+  baseUrl: '/calico-enterprise/3.24',
+  filesUrl: 'https://downloads.tigera.io/ee/v3.24.0-3.0',
   rhelPkgUrl: 'https://downloads.tigera.io/ee/rpms/' + releases[0].title.slice(0, 5),
   debPkgUrl: 'https://downloads.tigera.io/ee/debs/' + releases[0].title.slice(0, 5),
   tutorialFilesURL: 'https://docs.tigera.io/files',
-  tmpScriptsURL: 'https://docs.tigera.io/calico-enterprise/next',
+  tmpScriptsURL: 'https://docs.tigera.io/calico-enterprise/3.24',
   windowsScriptsURL: 'https://raw.githubusercontent.com/kubernetes-sigs/sig-windows-tools/master/hostprocess',
   prodnameWindows: 'Calico Enterprise for Windows',
-  prodnamedashWindows: 'calico-enterprise-for-windows',
   downloadsurl: 'https://downloads.tigera.io',
-  nodecontainer: 'cnx-node',
+  nodecontainer: 'node',
   noderunning: 'calico-node',
   rootDirWindows: 'C:\\TigeraCalico',
-  registry: 'gcr.io/unique-caldron-775/cnx/', // Change to 'quay.io/' for new release
-  envoyVersion: '1.9.1',
-  chart_version_name: 'master',
+  registry: 'quay.io/',
+  envoyVersion: '1.8.3',
+  chart_version_name: 'v3.24.0-3.0',
   tigeraOperator: releases[0]['tigera-operator'],
   dikastesVersion: releases[0].components.dikastes.version,
-  manifestsUrl: 'https://docs.tigera.io/master',
   releases,
   imageNames: {
-    node: 'tigera/cnx-node',
+    node: 'tigera/node',
     kubeControllers: 'tigera/kube-controllers',
   },
   componentImage: {
-    cnxNode: componentImage('cnx-node', releases[0]),
-    calicoctl:componentImage('calicoctl', releases[0]), 
+    cnxNode: componentImage('node', releases[0]),
     calicoq: componentImage('calicoq', releases[0]),
   },
 };
