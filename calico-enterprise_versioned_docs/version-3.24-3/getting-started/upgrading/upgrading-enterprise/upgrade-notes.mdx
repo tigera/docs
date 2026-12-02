@@ -169,6 +169,35 @@ See [Remove Calico from a non-cluster host or VM](../../bare-metal/about.mdx#rem
 
    After the agent applies policy, the last line reads `Boot protection: removed`.
 
+{/* 3.24 EP3 · tigera/calico-private#14114 · applies only to upgrades from 3.24 EP1 or EP2 */}
+
+## Operator metrics need `https`
+
+:::warning[Breaking change]
+
+The operator stops updating Prometheus, Alertmanager, and the built-in alerts if its metrics do not use `https`.
+
+:::
+
+This affects you only if you upgrade from a 3.24 early preview release and set `METRICS_SCHEME` on the `tigera-operator` deployment to a value other than `https`.
+The manifests set `METRICS_SCHEME` to `https`, so this happens only if your own configuration sets it again, for example `tigeraOperator.env` in your Helm values or a patch you apply after the upgrade.
+
+Operator metrics now support only `https`.
+With any other value, the `monitor` TigeraStatus reports `Degraded`, and its message says that operator metrics without `https` are not supported.
+While it is degraded, the operator stops updating the monitoring resources it manages.
+
+1. **Before you upgrade**, remove `METRICS_SCHEME` from your configuration, or set it to `https`.
+   If you install with Helm, remove `METRICS_SCHEME` from `tigeraOperator.env` in your values file.
+   If you do not want operator metrics, set `METRICS_ENABLED=false` instead.
+2. Upgrade $[prodname].
+3. Check that the `monitor` TigeraStatus is not degraded:
+
+   ```bash
+   kubectl get tigerastatus monitor
+   ```
+
+For more information, see [Operator metrics](../../../operations/monitor/metrics/operator-metrics.mdx).
+
 {/* 3.24 */}
 
 ## Compliance is removed
