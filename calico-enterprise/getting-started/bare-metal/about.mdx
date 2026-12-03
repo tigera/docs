@@ -134,10 +134,36 @@ cluster will use nftables, but can be configured to use iptables.
       ```bash
       sudo cp calico-enterprise.sources /etc/apt/sources.list.d/
       ```
-   1. Retrieve the updated package index:
-      ```bash
-      sudo apt-get update
-      ```
+   </TabItem>
+   </Tabs>
+1. Confirm that signature checks are on.
+   $[prodname] packages and the repository index are signed with GPG.
+   <Tabs groupId="linux-distro">
+   <TabItem label="RHEL" value="rhel-0">
+   ```bash
+   grep -E 'gpgcheck|gpgkey' /etc/yum.repos.d/calico-enterprise.repo
+   ```
+   The output is similar to the following:
+   ```
+   gpgcheck=1
+   repo_gpgcheck=1
+   gpgkey=<key-url>
+   ```
+   `gpgcheck=1` checks each package, and `repo_gpgcheck=1` checks the repository index.
+   The first time you install a package, `dnf` shows the key from `<key-url>` and asks you to accept it.
+   </TabItem>
+   <TabItem label="Debian/Ubuntu" value="ubuntu-1">
+   ```bash
+   grep -c Signed-By /etc/apt/sources.list.d/calico-enterprise.sources
+   ```
+   The output is `1`.
+   The `Signed-By` field holds the public key.
+   Then retrieve the updated package index:
+   ```bash
+   sudo apt-get update
+   ```
+   `apt-get update` checks the repository index against that key, and stops with an error if the check fails.
+   `apt` then checks each package against the SHA-256 hash in the index.
    </TabItem>
    </Tabs>
 1. Install Calico node and fluent-bit log forwarder packages.
