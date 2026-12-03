@@ -1,0 +1,242 @@
+---
+description: What Calico Enterprise BGP EVPN supports and does not support, with its requirements, limits, overlay segment fields, metrics, Events and conditions.
+content_type: reference
+lifecycle_status: tech-preview
+lifecycle_feature: BGP EVPN
+---
+
+{/*
+  User story
+  As a network engineer, I want to look up what BGP EVPN supports and how to monitor it, so that I can check it against my fabric and set up alerts.
+*/}
+
+# BGP EVPN support and limitations
+
+BGP EVPN connects $[prodname] overlay segments to your data center fabric.
+For how it works, see [About BGP EVPN](../networking/evpn/about-evpn.mdx).
+This page lists what the tech preview supports, its limits, the fields it adds, and the signals it reports.
+
+## Data plane and platform
+
+| Requirement | Value |
+|---|---|
+| Data plane | eBPF, with the nftables backend |
+| Operating system | Linux |
+| Kernel | Support for the VXLAN VNI filter, such as Linux 5.18 or later, or RHEL 9.5 or later. Needed on the nodes that run workloads on overlay segments |
+| Typha | Required. The operator installs it |
+| KubeVirt | `kubeVirtVMAddressPersistence` in IPAMConfiguration is not `Disabled`, and each VM interface on a segment has a fixed MAC address |
+
+## Protocol support
+
+| Feature | Supported |
+|---|---|
+| Address family | L2VPN EVPN, on its own session. Unicast stays on BIRD |
+| Route types sent | Type 2, MAC/IP, and type 3, inclusive multicast, with ingress replication |
+| Route types received | Type 2 and type 3. Other route types are ignored |
+| Route distinguisher sent | Type 1: the IP address of the workload's node, then a suffix |
+| Route distinguisher received | Type 0, 1 or 2 |
+| Route targets | Type 0, 1 and 2, for import and export |
+| MAC Mobility | Yes, including sticky and default gateway MAC addresses from the fabric |
+| Duplicate MAC detection | Yes, as in RFC 7432 section 15.1 |
+| Graceful restart | Yes, from the BGP peer's `restartMode` and `maxRestartTime`, including long-lived graceful restart |
+| Passwords | MD5, from the BGP peer's password Secret |
+| Encapsulation | VXLAN on UDP port 4789 |
+| IP address family | IPv4 only |
+
+## Not in this release
+
+- IPv6 segments and IPv6 EVPN peers.
+- Multihoming. The ESI of received routes is not read.
+- Route type 5, and routing between segments in the cluster.
+- A gateway for an overlay segment without EVPN.
+- BFD on EVPN sessions.
+- Flooding of broadcast and multicast traffic other than ARP. DHCP from outside the cluster and protocols such as VRRP don't work on EVPN segments.
+- NAT between the BGP speaker and its routers.
+- More than one cluster on the same EVPN segment.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| EVPN routes that one router may send to one edge node | 250,000. Past the limit, the session closes. See [Troubleshoot BGP EVPN](../networking/evpn/troubleshoot.mdx#an-evpn-session-closes-again-and-again) |
+| Routers for one external MAC address | 64 |
+| Outside VXLAN endpoints in one segment's flood list | 1,024 |
+| Subnets for each segment | One IPv4 subnet |
+| Route targets for each list | 16 |
+
+## Edge node settings
+
+| Setting | Where | Description |
+|---|---|---|
+| `projectcalico.org/bgp-edge-node=true` | Kubernetes node label | Makes the node an edge node, which runs the BGP speaker |
+| `projectcalico.org/IPv4SpeakerAddress` | Kubernetes node annotation | The BGP speaker's IPv4 address on the node. Required when BGP is enabled. Without BGP, the BGP speaker uses the node IP |
+
+With BGP enabled, BIRD listens only on the node IP on a node with either setting, whatever the cluster's `bindMode`.
+When the first of them is set on a node, or the last one is removed, all BIRD protocols on that node restart.
+
+## Overlay segment fields for EVPN
+
+An overlay segment is an L2Segment resource with `spec.backing.type: Overlay`.
+These are the fields that EVPN uses.
+
+### L2OverlayBacking
+
+`spec.backing.overlay`
+
+| Field | Description | Accepted Values | Schema | Default |
+|---|---|---|---|---|
+| `vni` | The segment's VXLAN network identifier. Unique in the cluster. Required. | `2` to `16777215`, except `13242816` and the `vxlanVNI` of the default FelixConfiguration | integer | |
+| `mtu` | The MTU of the segment's frames. Hosts outside the cluster on the segment must use the same value. | `1280` to `9216` | integer | The host MTU minus 50, at most 1500 |
+| `evpn` | Turns BGP EVPN on for the segment. `evpn: {}` uses the defaults. | | [L2SegmentEVPN](#l2segmentevpn) | |
+
+### L2SegmentEVPN
+
+| Field | Description | Accepted Values | Schema | Default |
+|---|---|---|---|---|
+| `routeDistinguisher` | How the segment's route distinguisher is built on each node. | | [EVPNRouteDistinguisher](#evpnroutedistinguisher) | `type: NodeIPWithSegmentSuffix` |
+| `routeTargets` | The route targets the segment exports and imports. | | [EVPNRouteTargets](#evpnroutetargets) | One `ClusterASNWithSegmentVNI` route target, for import and export |
+
+### EVPNRouteDistinguisher
+
+| Field | Description | Accepted Values | Schema | Default |
+|---|---|---|---|---|
+| `type` | `NodeIPWithSegmentSuffix`: the node IP, then a suffix that kube-controllers picks. `NodeIPWithFixedSuffix`: the node IP, then the suffix you set. Required. | `NodeIPWithSegmentSuffix`, `NodeIPWithFixedSuffix` | string | |
+| `nodeIPWithFixedSuffix.suffix` | The fixed suffix. Unique in the cluster. Required when `type` is `NodeIPWithFixedSuffix`, and not allowed otherwise. | `0` to `65535` | integer | |
+
+### EVPNRouteTargets
+
+| Field | Description | Accepted Values | Schema | Default |
+|---|---|---|---|---|
+| `importAndExport` | Route targets that are advertised and accepted. | Up to 16, no duplicates | list of [EVPNRouteTarget](#evpnroutetarget) | |
+| `importOnly` | Route targets that are accepted, not advertised. | Up to 16, no duplicates | list of [EVPNRouteTarget](#evpnroutetarget) | |
+| `exportOnly` | Route targets that are advertised, not accepted. | Up to 16, no duplicates | list of [EVPNRouteTarget](#evpnroutetarget) | |
+
+### EVPNRouteTarget
+
+| Field | Description | Accepted Values | Schema | Default |
+|---|---|---|---|---|
+| `type` | `ClusterASNWithSegmentVNI`: the cluster AS number, then the segment's VNI, as a type 0 route target. Not built when the cluster AS number has four octets. The other types use the field of the same name. Required. | `ClusterASNWithSegmentVNI`, `TwoOctetASN`, `FourOctetASN`, `IPv4` | string | |
+| `twoOctetASN` | A type 0 route target: `asn` from `0` to `65535`, and `suffix` from `0` to `4294967295`. Required when `type` is `TwoOctetASN`. | | object | |
+| `fourOctetASN` | A type 2 route target: a four-octet `asn`, and `suffix` from `0` to `65535`. Required when `type` is `FourOctetASN`. | | object | |
+| `ipv4` | A type 1 route target: an IPv4 `address`, and `suffix` from `0` to `65535`. Required when `type` is `IPv4`. | | object | |
+
+### Status
+
+kube-controllers writes these fields.
+
+| Field | Description | Accepted Values | Schema | Default |
+|---|---|---|---|---|
+| `status.claims.vni` | The VNI that the segment was last accepted with. The segment keeps it against a rival through edits that leave it unchanged. | | integer | |
+| `status.evpn.routeDistinguisherSuffix` | The segment's accepted route distinguisher suffix. | `0` to `65535` | integer | |
+
+## Conditions
+
+### Overlay segment
+
+| Condition | Reasons when not `True` |
+|---|---|
+| `Accepted` | `VNIConflict`: another segment holds the VNI. `VNIReserved`: the VNI is the default FelixConfiguration's `vxlanVNI`. `RouteDistinguisherConflict`: another segment holds the fixed suffix. `RouteDistinguisherSuffixExhausted`: no suffix is free |
+| `NodesReady` | `NodeCannotRunOverlay`: a node with workloads on the segment can't run overlay segments. `NodeNotReporting`: such a node doesn't report whether it can |
+| `RouteTargetsValid` | `FourOctetClusterASN`: the default route target can't be built, because the cluster AS number has four octets |
+
+### BGP peer
+
+| Condition | Reasons when not `True` |
+|---|---|
+| `EVPNAccepted` | `InvalidPeerIP`, `InvalidNodeSelector`: the peer can't be used for EVPN |
+| `EVPNNodesReady` | `NoEdgeNode`: no selected node is an edge node. `NotEdgeNodes`: some selected nodes aren't edge nodes |
+
+### Node
+
+| Condition | Reasons |
+|---|---|
+| `CalicoOverlaySegmentsSupported` | `VNIFilterSupported` when `True`. `NoVNIFilter`, `NotEBPF` or `NeedsNftablesMode` when `False` |
+| `CalicoBGPSpeakerIPReady` | `Added` or `AlreadyLocal` when `True`. `InvalidAddress`, `NotOnNodeOrSubnet`, `InUseByAnotherNode`, `InsideIPPool`, `InsideServiceRange` or `Port179InUse` when `False` |
+
+## Events
+
+| Reason | On | Meaning |
+|---|---|---|
+| `BGPSpeakerWaitingForIP` | Node | BGP is enabled, and the edge node has no speaker IP |
+| `BGPSpeakerIPInvalid` | Node | The speaker IP can't be used |
+| `BGPSpeakerIPWaiting` | Node | Felix waits to add the speaker IP |
+| `OverlaySegmentMTUDoesNotFit` | Node | A segment's MTU doesn't fit the node |
+| `EVPNSessionDown` | BGP peer | An EVPN session is down. Raised again every 15 minutes while it stays down |
+| `EVPNPeerSkipped` | BGP peer | The peer gets no session on a node, for example because its password Secret can't be read |
+| `EVPNRouteLimitNear` | BGP peer | The router sent 80% of the route limit |
+| `EVPNRouteLimitReached` | BGP peer | The router sent more than the route limit, and the session closed |
+| `EVPNRouterWithoutNumber` | Node | A router sent EVPN routes before kube-controllers numbered it |
+| `EVPNEntryOverLimit` | Node | An external MAC or a flood list is over a limit, and was cut |
+| `EVPNDuplicateMAC` | Pod | A workload's MAC address kept moving, and is frozen as a duplicate |
+| `EVPNEqualMACSequence` | Pod | The cluster and a router have advertised a MAC address with the same sequence for 30 seconds |
+| `EVPNClusterUsesSpecialMAC` | Pod | A workload uses a MAC address that the fabric advertises as sticky or as a default gateway |
+| `EVPNExternalIPHeldByCluster` | Pod | A router advertises a workload's IP address with another MAC address |
+
+## Metrics
+
+### BGP speaker
+
+The BGP speaker serves metrics on port 9901 on each edge node.
+
+| Metric | Labels | Description |
+|---|---|---|
+| `calico_bgp_speaker_sessions` | `peer`, `state` | This node's EVPN sessions: 1 for each peer, in its state. `Established` after End-of-RIB, or `Down` |
+| `calico_bgp_speaker_routes_received` | `peer` | EVPN routes received from each peer, stale ones included |
+| `calico_bgp_speaker_routes_received_limit` | `peer` | The most EVPN routes each peer may send |
+| `calico_bgp_speaker_route_limit_closes_total` | `peer` | EVPN sessions closed because the peer sent more routes than the limit |
+| `calico_bgp_speaker_routes_sent` | `peer` | EVPN routes sent to each peer. 0 while its session is down |
+| `calico_bgp_speaker_routes_ignored` | `peer`, `reason` | EVPN routes received from each peer that the BGP speaker doesn't use, by reason |
+| `calico_bgp_speaker_duplicate_macs` | | MAC addresses frozen as duplicates |
+| `calico_bgp_speaker_mac_alarms` | `reason` | Active MAC alarms, by reason |
+| `calico_bgp_speaker_mac_moves_total` | `segment`, `direction` | MAC moves between the cluster and outside VXLAN endpoints that this node sees |
+| `calico_bgp_speaker_macs_held_outside` | `segment` | Cluster MAC addresses that an outside VXLAN endpoint holds now |
+| `calico_bgp_speaker_entries_over_limit` | | External MAC addresses and flood lists cut to the limits |
+| `calico_bgp_speaker_typha_streams` | | Typhas that this BGP speaker streams its routes to |
+
+### Felix
+
+| Metric | Description |
+|---|---|
+| `felix_overlay_segments_supported` | 1 when the node can run overlay segments |
+| `felix_overlay_segments_mtu_not_fitting` | Active overlay segments whose MTU doesn't fit the node |
+| `felix_evpn_fdb_entries` | Remote MAC addresses on the node's VXLAN device for overlay segments |
+| `felix_evpn_flood_entries` | Flood entries on that device: one for each remote VXLAN endpoint in each VNI |
+| `felix_evpn_stale_entries_in_use` | Entries that point to the endpoint of a stale external route |
+| `felix_evpn_ownership_conflicts` | MAC addresses that both a cluster workload and an external route claim |
+
+### Typha
+
+| Metric | Labels | Description |
+|---|---|---|
+| `typha_evpn_edge_nodes_connected` | | Edge nodes whose route stream is open and has sent its full snapshot |
+| `typha_evpn_view_incomplete` | | 1 while Typha's view of the external routes may miss routes |
+| `typha_evpn_edge_node_routes` | `node` | External MAC addresses and flood lists that Typha holds from each edge node |
+| `typha_evpn_edge_streams_refused_total` | `reason` | Route streams from edge nodes that Typha refused |
+| `typha_evpn_edge_objects_dropped_total` | `reason` | Objects from edge node streams that Typha dropped |
+| `typha_evpn_segments_edge_nodes_disagree` | | Segments where, for over a minute, some edge nodes with a session up have outside VXLAN endpoints and others have none |
+
+### kube-controllers
+
+| Metric | Labels | Description |
+|---|---|---|
+| `calico_evpn_bgppeer_warnings` | `reason` | EVPN BGP peers with a `False` condition, by reason |
+| `calico_evpn_routers` | | EVPNRouter resources |
+| `calico_evpn_segments_four_octet_cluster_asn` | | EVPN segments whose default route target is skipped because the cluster AS number has four octets |
+
+## Lifecycle
+
+- Creating the first overlay segment in the cluster restarts Felix once on every node, after a random delay of up to 30 seconds.
+- When a node's IP address changes, Felix recreates the node's VXLAN device for overlay segments, and segment traffic on that node stops for a moment.
+- A BGP speaker with EVPN peers reports ready only after it first advertises its routes, or after 90 seconds.
+- Routes from a lost session are kept for `staleRouteTimeout` in BGPConfiguration, 1 hour by default.
+  A value under 60 seconds can drop them while a restarted BGP speaker waits up to 60 seconds for the routers' End-of-RIB.
+- A version without EVPN reads an EVPN BGP peer as a unicast peer. Before a downgrade, follow [Upgrade, turn off, and downgrade](../networking/evpn/configure-evpn.mdx#upgrade-turn-off-and-downgrade).
+
+## Additional resources
+
+- [About BGP EVPN](../networking/evpn/about-evpn.mdx)
+- [Connect an overlay segment to your fabric with BGP EVPN](../networking/evpn/configure-evpn.mdx)
+- [Troubleshoot BGP EVPN](../networking/evpn/troubleshoot.mdx)
+- [EVPN router](resources/evpnrouter.mdx)
+- [BGP peer](resources/bgppeer.mdx)
+- [BGP configuration](resources/bgpconfig.mdx)

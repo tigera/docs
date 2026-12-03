@@ -1,0 +1,111 @@
+---
+description: How Calico Enterprise BGP EVPN extends an overlay L2 segment to your data center fabric, what edge nodes do, and when to choose it over a VLAN.
+content_type: explanation
+lifecycle_status: tech-preview
+lifecycle_feature: BGP EVPN
+---
+
+{/*
+  User story
+  As a network engineer, I want to understand how Calico Enterprise connects an overlay L2 segment to my EVPN fabric, so that I can decide whether it fits my network before I set it up.
+*/}
+
+# About BGP EVPN
+
+BGP EVPN connects a $[prodname] overlay segment to your data center fabric.
+VMs and pods on the segment then share a layer 2 broadcast domain with hosts outside the cluster, with no VLAN on the nodes.
+This page explains how the parts work together, what changes on your nodes, and when to choose EVPN over a VLAN.
+
+## Why BGP EVPN
+
+VMs that move to Kubernetes often have to keep their IP and MAC addresses, and stay on the same segment as the servers they talk to.
+A VLAN can do that, but the VLAN must then reach every node that may run the VM.
+That means trunks to every node, and a change on the switches each time a node joins.
+
+Many data centers already run an EVPN fabric, with VXLAN between their switches.
+With BGP EVPN, the cluster joins that fabric as a set of VXLAN endpoints.
+The routers learn where each VM's MAC and IP addresses are, and send its traffic straight to its node.
+When a VM live-migrates, the routers get a new route for it and follow it to the new node.
+
+## How BGP EVPN works
+
+An **overlay segment** is an L2Segment with the `Overlay` backing.
+$[prodname] carries its frames between nodes in VXLAN, with the segment's VNI.
+Inside the cluster, an overlay segment works on its own, with or without EVPN.
+Its `evpn` block turns EVPN on.
+
+**Edge nodes** are the nodes that talk to your routers.
+You choose them with the `projectcalico.org/bgp-edge-node=true` label.
+Each edge node runs the $[prodname] BGP speaker, a pod of the `calico-bgp-speaker` DaemonSet.
+The BGP speaker peers your routers over BGP with the L2VPN EVPN address family only.
+Unicast routes stay with BIRD, as before.
+
+Every edge node advertises every workload on every EVPN segment, wherever the workload runs.
+Each route names the workload's own node as its VXLAN next hop, so traffic from the fabric goes straight to that node, not through an edge node.
+
+The routes that the routers send back are not stored in the datastore.
+Each edge node streams them to Typha, and Typha sends them to Felix on every node.
+Felix then programs the node's VXLAN device and bridge, so each node sends traffic for an outside MAC straight to the right outside VXLAN endpoint.
+
+## What the routers see
+
+For each workload, the routers get one MAC/IP route, EVPN route type 2, with the workload's MAC and IP address.
+For each segment, they get one inclusive multicast route, EVPN route type 3, per node with a workload on the segment.
+That route tells the fabric where to send broadcast and unknown traffic.
+
+Each route carries a route distinguisher (RD) and one or more route targets:
+
+- The RD is the workload node's IP address, then a suffix that is unique to the segment in the cluster.
+  kube-controllers picks the suffix, unless you set a fixed one.
+- By default, the segment exports and imports one route target: the cluster AS number, then the segment's VNI.
+  You can list your own route targets instead.
+  A segment with no route target to export advertises nothing, but still works inside the cluster.
+
+Routes that one router sends are never passed on to another router, so the cluster never acts as a transit between routers.
+
+The routers must hold the full EVPN table for the cluster's route targets, because each edge node relies on any one of its sessions to see every route.
+
+## The speaker IP
+
+When BGP is not enabled in the cluster, the BGP speaker uses the node IP.
+
+When BGP is enabled, BIRD already uses the node IP to peer your routers.
+A router keeps only one session to each neighbor IP address, so the BGP speaker needs its own IP address on each edge node.
+This is the **speaker IP**.
+You set it on the node with an annotation, and point your routers at it.
+Felix adds the IP to the node's interface when it is on the node's subnet.
+
+To keep BIRD off the speaker IP, $[prodname] makes BIRD listen only on the node IP on edge nodes.
+Moving the listener restarts all BIRD protocols on that node, so its BGP sessions flap once.
+This does not happen when the cluster's `bindMode` is already `NodeIP`.
+
+## What happens when a VM moves
+
+When a VM live-migrates, the target node takes over its IP and MAC addresses.
+Every edge node then advertises the MAC route again with a higher MAC Mobility sequence number, and the new node as its next hop.
+The routers follow the higher sequence, so traffic from outside goes to the new node.
+
+A MAC can also move the other way, from the cluster to a host outside it.
+The higher sequence wins in both directions.
+A MAC that keeps moving is frozen as a duplicate, by default after 5 moves in 180 seconds, and $[prodname] raises an alarm.
+
+## When to use BGP EVPN
+
+| Option | Use it when | Trade-off |
+|---|---|---|
+| BGP EVPN on an overlay segment | Your fabric runs EVPN, and a segment must reach hosts outside the cluster | Needs routers that speak EVPN, and an edge node setup. Tech preview |
+| An overlay segment without EVPN | Workloads on the segment only talk to each other | No path to hosts outside the cluster in this release |
+| L2 bridge on a VLAN | The segment already exists as a VLAN that reaches every node | Needs VLAN trunks to the nodes |
+
+For what this release does and does not support, see [BGP EVPN support and limitations](../../reference/evpn-support.mdx).
+
+## Next steps
+
+- [Connect an overlay segment to your fabric with BGP EVPN](configure-evpn.mdx)
+
+## Additional resources
+
+- [BGP EVPN support and limitations](../../reference/evpn-support.mdx)
+- [Troubleshoot BGP EVPN](troubleshoot.mdx)
+- [About L2 bridge networking](../l2-bridge/about-l2-bridge.mdx)
+- [BGP peer](../../reference/resources/bgppeer.mdx)

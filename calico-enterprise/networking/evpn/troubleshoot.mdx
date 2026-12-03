@@ -1,0 +1,289 @@
+---
+description: Diagnose Calico Enterprise BGP EVPN problems, from EVPN sessions that don't come up to VMs that can't reach hosts outside the cluster.
+content_type: troubleshooting
+lifecycle_status: tech-preview
+lifecycle_feature: BGP EVPN
+---
+
+{/*
+  User story
+  As a cluster operator, I want to find out why a workload on an EVPN segment can't reach hosts outside the cluster, so that I can fix it without opening a support case.
+*/}
+
+# Troubleshoot BGP EVPN
+
+This page helps you find and fix problems with $[prodname] BGP EVPN: edge nodes, EVPN sessions, overlay segments, and traffic between the cluster and your fabric.
+Start with [Where to look](#where-to-look), then find your symptom.
+
+## Where to look
+
+- **Node conditions.** Felix sets `CalicoOverlaySegmentsSupported` on every node, and `CalicoBGPSpeakerIPReady` on each node with a speaker IP.
+
+  ```bash
+  kubectl get node <node-name> -o jsonpath='{range .status.conditions[?(@.type=="CalicoOverlaySegmentsSupported")]}{.status} {.reason}: {.message}{"\n"}{end}'
+  ```
+
+- **BGP peer conditions.** kube-controllers sets `EVPNAccepted` and `EVPNNodesReady` on each EVPN BGP peer.
+
+  ```bash
+  kubectl get bgppeer <peer-name> -o jsonpath='{.status.conditions}'
+  ```
+
+- **Segment conditions.** kube-controllers sets `Accepted`, `NodesReady` and `RouteTargetsValid` on each overlay segment.
+
+  ```bash
+  kubectl get l2segment <segment-name> -o jsonpath='{.status.conditions}'
+  ```
+
+- **Events.** The BGP speaker and Felix raise Warning Events on nodes, BGP peers, and the pods of workloads on the segment.
+
+  ```bash
+  kubectl get events -A --field-selector type=Warning | grep -E 'EVPN|BGPSpeaker|OverlaySegment'
+  ```
+
+- **Routes and sessions.** `calicoctl bgp evpn-routes` shows, for one edge node, the routes it sends to and receives from each router, and its session states.
+
+  ```bash
+  calicoctl bgp evpn-routes <edge-node-name>
+  ```
+
+- **Metrics.** The BGP speaker, Felix, Typha and kube-controllers export EVPN metrics.
+  See [BGP EVPN support and limitations](../../reference/evpn-support.mdx#metrics).
+
+## Collect diagnostic information
+
+Before you open a support case, collect:
+
+1. The output of `calicoctl bgp evpn-routes <edge-node-name> -o json` for each edge node.
+2. The logs of the BGP speaker pods:
+
+   ```bash
+   kubectl logs -n calico-system -l k8s-app=calico-bgp-speaker --tail=-1 --prefix
+   ```
+
+3. The YAML of your EVPN BGP peers, overlay segments, and EVPNRouter resources.
+4. The EVPN table of each router that the edge nodes peer.
+
+## A workload's segment interface stays down
+
+A VM or pod on an overlay segment starts, but has no traffic on the segment.
+The segment's `NodesReady` condition is `False` or `Unknown`, and names the node.
+
+**Cause:** The node can't run overlay segments.
+Check the node's `CalicoOverlaySegmentsSupported` condition.
+The reason is `NoVNIFilter` for a kernel without the VXLAN VNI filter, `NotEBPF` for a node that doesn't use the eBPF data plane, or `NeedsNftablesMode` for eBPF with the iptables backend.
+
+**Fix:**
+
+1. Move the workload to a node where the condition is `True`.
+2. To keep it from coming back, give the workload a `nodeSelector` for nodes that can run overlay segments.
+   See [Choose the nodes for the segment's workloads](configure-evpn.mdx#choose-the-nodes-for-the-segments-workloads).
+
+## The BGP speaker IP is not ready
+
+The node's `CalicoBGPSpeakerIPReady` condition is `False`, and the node has a `BGPSpeakerIPInvalid` or `BGPSpeakerIPWaiting` Warning Event.
+The BGP speaker pod on the node is not ready, or restarts.
+
+**Cause:** The address can't be used. The condition's reason says why:
+
+- `InvalidAddress`: it isn't a global unicast IPv4 address.
+- `NotOnNodeOrSubnet`: it is neither on the node nor on the node's subnet. A public or floating address that reaches the node through NAT is a common case.
+- `InUseByAnotherNode`: another node has the same speaker IP.
+- `InsideIPPool` or `InsideServiceRange`: it is inside an enabled IP pool, or a service range that BGP advertises.
+
+**Fix:**
+
+1. Choose an address that follows the rules in [Before you begin](configure-evpn.mdx#before-you-begin).
+2. Set it on the node again:
+
+   ```bash
+   kubectl annotate node <node-name> projectcalico.org/IPv4SpeakerAddress=<speaker-ip> --overwrite
+   ```
+
+**Cause:** The reason is `Port179InUse`. Something still listens on TCP port 179 on every IPv4 address, such as BIRD before it moves to the node IP.
+
+**Fix:**
+
+1. Wait a few seconds. Felix adds the address once BIRD has moved.
+2. If the reason stays, find the process that listens on port 179 on the node, and stop it or make it listen on one address.
+
+## The BGP speaker waits for its IP
+
+The node has a `BGPSpeakerWaitingForIP` Event, and the BGP speaker opens no sessions.
+
+**Cause:** BGP is enabled in the cluster, and the edge node has no speaker IP.
+
+**Fix:**
+
+1. Set a speaker IP on the node. See [Set up the edge nodes](configure-evpn.mdx#set-up-the-edge-nodes).
+
+## An EVPN session doesn't come up
+
+`calicoctl bgp evpn-routes <edge-node-name>` shows a session that is not `Established`, or the BGP peer has an `EVPNSessionDown` or `EVPNPeerSkipped` Warning Event.
+
+**Cause:** The BGP peer doesn't select this node as an edge node.
+`EVPNNodesReady` is `False`, with the reason `NotEdgeNodes` or `NoEdgeNode`.
+
+**Fix:**
+
+1. Label the node as an edge node, or change the peer's `nodeSelector`.
+
+**Cause:** The BGP speaker can't read the password Secret.
+The `EVPNPeerSkipped` Event says that the Secret can't be read.
+
+**Fix:**
+
+1. Bind a Role that can `get`, `list` and `watch` the Secret to the `calico-bgp-speaker` service account.
+   See [Create the EVPN BGP peers](configure-evpn.mdx#create-the-evpn-bgp-peers).
+
+**Cause:** The router has no matching neighbor, or a different AS number or password.
+
+**Fix:**
+
+1. On the router, check the neighbor for this edge node: its address is the node's speaker IP, or the node IP if BGP is not enabled.
+2. Check that the AS numbers and the password match the BGP peer.
+
+## An EVPN session closes again and again
+
+The BGP peer has an `EVPNRouteLimitReached` Warning Event, and `calico_bgp_speaker_route_limit_closes_total` grows.
+
+**Cause:** The router sent more than 250,000 EVPN routes to the edge node.
+The BGP speaker closes the session and drops that router's routes.
+It connects again after 5, 10, 20 and 40 minutes, then every hour.
+An `EVPNRouteLimitNear` Event warns at 80% of the limit.
+
+**Fix:**
+
+1. On the router, send the edge nodes only the routes for the cluster's route targets.
+2. To connect again at once, edit the BGP peer, for example by adding a label.
+
+## The router marks the cluster's routes as invalid
+
+The router has the cluster's routes, but doesn't use them.
+FRR, for example, shows them as invalid, or with "Must be Connected".
+
+**Cause:** The router applies the connected next hop check to a single-hop eBGP session.
+The routes' next hop is the workload's node IP, which isn't the edge node's address.
+
+**Fix:**
+
+1. On the router, use eBGP multi-hop or iBGP for the EVPN neighbors, or turn off the connected check for them.
+
+## The segment is not accepted
+
+`kubectl get l2segment` shows `ACCEPTED` as `False`. Felix and the BGP speakers don't use the segment.
+
+**Cause:** The reason is `VNIConflict`. Another segment already holds the VNI.
+
+**Fix:**
+
+1. Choose a VNI that no other segment uses.
+
+**Cause:** The reason is `VNIReserved`. The VNI is the `vxlanVNI` of the default FelixConfiguration.
+
+**Fix:**
+
+1. Choose another VNI.
+
+**Cause:** The reason is `RouteDistinguisherConflict` or `RouteDistinguisherSuffixExhausted`.
+Another segment holds the fixed route distinguisher suffix, or no suffix is free.
+
+**Fix:**
+
+1. Choose a free fixed suffix, or delete EVPN segments that you no longer use.
+
+## The segment sends nothing to the fabric
+
+The routers have no routes for a segment, but the BGP speaker's sessions are `Established`.
+The segment's `RouteTargetsValid` condition is `False`, with the reason `FourOctetClusterASN`.
+
+**Cause:** The cluster AS number has four octets, so the default route target can't be built, and the segment has no route target to export.
+
+**Fix:**
+
+1. Set route targets on the segment. See [Overlay segment fields for EVPN](../../reference/evpn-support.mdx#overlay-segment-fields-for-evpn).
+
+## A workload's pod has a MAC alarm Event
+
+A workload's pod has a Warning Event with one of these reasons, raised again every 15 minutes while the problem lasts.
+The metric `calico_bgp_speaker_mac_alarms` counts them by reason.
+
+**Cause:** The reason is `EVPNDuplicateMAC`.
+The MAC address kept moving between the cluster and the fabric, by default 5 times in 180 seconds, so it is frozen as a duplicate.
+The BGP speakers stop advertising it, and the fabric keeps the other side.
+
+**Fix:**
+
+1. Find the host outside the cluster that uses the same MAC address, and give it or the workload another address.
+2. Clear the duplicate mark by restarting the BGP speakers:
+
+   ```bash
+   kubectl rollout restart daemonset -n calico-system calico-bgp-speaker
+   ```
+
+**Cause:** The reason is `EVPNEqualMACSequence`.
+The cluster and a router have advertised the MAC with the same MAC Mobility sequence for 30 seconds, so neither side wins.
+
+**Fix:**
+
+1. Find the host outside the cluster that uses the same MAC address, and remove the clash.
+
+**Cause:** The reason is `EVPNClusterUsesSpecialMAC`.
+A workload uses a MAC address that the fabric advertises as sticky or as a default gateway, so the fabric always wins it.
+
+**Fix:**
+
+1. Give the workload another MAC address.
+
+**Cause:** The reason is `EVPNExternalIPHeldByCluster`.
+A router advertises a workload's IP address with another MAC address.
+
+**Fix:**
+
+1. Find the host outside the cluster that uses the same IP address, and give it or the workload another address.
+
+## Large packets are lost
+
+Small packets and pings work, but large transfers stall.
+The node has an `OverlaySegmentMTUDoesNotFit` Warning Event, or `felix_overlay_segments_mtu_not_fitting` is above 0.
+
+**Cause:** The segment's MTU doesn't fit the node: the VXLAN header doesn't fit in the host MTU.
+
+**Fix:**
+
+1. Set the segment's `mtu` to at most the host MTU minus 50.
+2. Restart the segment's workloads, so they get the new MTU.
+
+**Cause:** Hosts outside the cluster use another MTU than the segment.
+
+**Fix:**
+
+1. Set the same MTU on the hosts outside the cluster as the segment's `mtu`.
+
+## Overlay traffic stops for a moment on one node
+
+Workloads on one node lose segment traffic for a moment, then recover.
+
+**Cause:** The node's IP address changed. Felix recreates the node's VXLAN device for overlay segments with the new address, and traffic stops while it does.
+
+**Fix:**
+
+1. No fix is needed. Traffic resumes once Felix has recreated the device.
+
+## A host outside the cluster is missing from the routes
+
+`calicoctl bgp evpn-routes` doesn't list a host's MAC address, although the host is up.
+
+**Cause:** The host sent nothing for a while, so the fabric aged its MAC address out and withdrew the route.
+Traffic to the host still works. The first frame floods to the segment's outside VXLAN endpoints, and the route comes back when the host answers.
+
+**Fix:**
+
+1. No fix is needed.
+
+## Additional resources
+
+- [About BGP EVPN](about-evpn.mdx)
+- [Connect an overlay segment to your fabric with BGP EVPN](configure-evpn.mdx)
+- [BGP EVPN support and limitations](../../reference/evpn-support.mdx)
+- [`calicoctl bgp evpn-routes`](../../reference/clis/calicoctl/bgp/evpn-routes.mdx)
