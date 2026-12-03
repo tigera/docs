@@ -6,7 +6,7 @@ import Heading from '@theme/Heading';
 import CodeBlock from '@theme/CodeBlock';
 
 import { orchestrators } from '@site/variables';
-import { prodname, baseUrl } from '../../variables';
+import { prodname, baseUrl, rhelPkgUrl } from '../../variables';
 
 function NodeRequirementsEnt(props) {
   return (
@@ -54,20 +54,11 @@ function NodeRequirementsEnt(props) {
             If your node is running RHEL 9 or RHEL 10, you must install a specialized policy package before you install {prodname}.
             With this package, {prodname} can use SELinux contexts in a series of rules that allow it to interact with persistent and ephemeral data in nonstandard host system locations.
           </p>
-          <ul>
-            <li>
-              <p>If your node has RHEL 9 installed, then run the following command:</p>
-              <CodeBlock language="bash">
-                {`dnf install https://downloads.tigera.io/ee/archives/calico-selinux-1.2-1.el9.noarch.rpm`}
-              </CodeBlock>
-            </li>
-            <li>
-              <p>If your node has RHEL 10 installed, then run the following command:</p>
-              <CodeBlock language="bash">
-                {`dnf install https://downloads.tigera.io/ee/archives/calico-selinux-1.2-1.el10.noarch.rpm`}
-              </CodeBlock>
-            </li>
-          </ul>
+          <p>To add the {prodname} package repository and install the package, run the following commands:</p>
+          <CodeBlock language="bash">
+            {`curl -sfL ${rhelPkgUrl}/calico_enterprise.repo -o /etc/yum.repos.d/calico-enterprise.repo
+dnf install calico-selinux`}
+          </CodeBlock>
         </li>
         <li>
           <p>
