@@ -24,55 +24,45 @@ This version of Calico Enterprise is based on [Calico Open Source $[openSourceVe
 
 {/* Start 3.24.0-3.0 features */}
 
-{/* TODO: Confirm with PM whether OpenTelemetry export and Azure user-defined routes ship as tech preview. If so, add "(tech preview)" to the heading and a row to the feature status data. */}
-
 ### Export logs and metrics with OpenTelemetry
 
-You can export flow, DNS, and audit logs, and $[prodname] metrics, over OTLP to one or more OpenTelemetry collectors.
-This lets you send $[prodname] data to any backend that accepts OpenTelemetry, such as an observability platform or a SIEM.
-You set `spec.openTelemetry` on the `LogCollector` resource, and this needs the `otel-collector` feature in your license.
+$[prodname] can now export flow, DNS, and audit logs, along with its own metrics, over OTLP to one or more OpenTelemetry collectors, so you can send $[prodname] data to any backend that accepts OpenTelemetry, such as an observability platform or a SIEM.
+To turn it on, set `spec.openTelemetry` on the `LogCollector` resource; your license must include the `otel-collector` feature.
 
 For more information, see [Export logs and metrics with OpenTelemetry](../observability/opentelemetry.mdx).
 
 ### Role management in the web console
 
-You can create roles on the **Manage Team** page of the web console and bind them to identity provider groups.
-You can export roles as YAML to copy them to another cluster.
-Role management is off by default, and you turn it on for each cluster.
-On a managed cluster, the **Manage Team** page appears only when the cluster runs $[prodname] 3.24 EP3 or later.
+The **Manage Team** page in the web console lets you create roles, bind them to identity provider groups, and export them as YAML so that you can reuse them on another cluster.
+Role management is off by default and is turned on for each cluster separately; on a managed cluster, the **Manage Team** page appears only when that cluster runs $[prodname] 3.24 EP3 or later.
 
 For more information, see [Grant access with custom roles and IdP groups](../operations/cnx/manage-roles.mdx).
 
 ### Egress gateways with Azure user-defined routes
 
-You can use Azure user-defined routes for egress gateways instead of Azure Route Server and BGP.
-$[prodname] writes the routes to the Azure route tables that you tag.
-This needs an `AzureIdentity` resource.
+Egress gateways on Azure can now use user-defined routes instead of Azure Route Server and BGP.
+$[prodname] writes the routes to the Azure route tables that you tag, using the credentials in an `AzureIdentity` resource.
 
 For more information, see [Configure egress gateways, Azure user-defined routes](../networking/egress/egress-gateway-azure-udr.mdx).
 
 ### Native v3 CRDs for new installations
 
-New installations default to v3 CRD mode.
-`projectcalico.org/v3` resources are served directly by CRDs, with no aggregation API server.
-Existing and upgraded clusters are unaffected.
-To install with the aggregation API server instead, apply the v1 CRDs before you install the operator.
+New installations now default to v3 CRD mode, in which CRDs serve `projectcalico.org/v3` resources directly and no aggregation API server is needed.
+Existing and upgraded clusters are unaffected, and if you prefer the aggregation API server for a new installation, apply the v1 CRDs before you install the operator.
 v3 CRD mode requires Kubernetes 1.32 or later.
 
 For more information, see [Native v3 CRDs](../operations/native-v3-crds.mdx).
 
 ### Multi-VRF networking on the eBPF data plane (tech preview)
 
-VRF networks now work with the eBPF data plane as well as the nftables data plane.
-You can keep each VRF's traffic isolated on clusters that use eBPF.
+VRF networks, which were available only with the nftables data plane, now also work with the eBPF data plane, so you can keep each VRF's traffic isolated on clusters that use eBPF.
 
 For more information, see [Use VRF networks with the eBPF data plane](../networking/configuring/multi-vrf.mdx#use-vrf-networks-with-the-ebpf-data-plane).
 
 ### Boot-time network protection for non-cluster hosts
 
-Non-cluster hosts and VMs block inbound traffic from the start of boot until $[prodname] applies network policy.
-This closes the window at boot when a host is reachable before its policy is in place.
-Protection is on by default on every host where `calico-node.service` is enabled, and SSH on TCP port 22 stays reachable.
+Non-cluster hosts and VMs now block inbound traffic from the start of boot until $[prodname] applies network policy, which closes the window in which a host is reachable before its policy is in place.
+Protection is on by default on every host where `calico-node.service` is enabled, and SSH on TCP port 22 stays reachable throughout.
 
 For more information, see [Boot-time network protection](../getting-started/bare-metal/boot-protection.mdx).
 
@@ -148,16 +138,22 @@ For more information, see [L2 reachability for pods and services without BGP](..
 
 {/* Start 3.24.0-3.0 enhancements */}
 
-* The policy editor in the web console has a redesigned layout and a new YAML view.
-  You can switch between the form and the YAML while you create or edit a policy.
+* The policy editor in the web console has a redesigned layout and a new YAML view, and you can switch between the form and the YAML as you create or edit a policy.
   For more information, see [Network policy tutorial](../network-policy/policy-tiers/policy-tutorial-ui.mdx).
-* You can expose the web console through Calico Ingress Gateway by setting `spec.ingressGateway` on the `Manager` resource.
-  This needs Calico Ingress Gateway to be enabled with a `GatewayAPI` resource.
-  Your existing access methods keep working.
+* You can expose the web console through Calico Ingress Gateway by setting `spec.ingressGateway` on the `Manager` resource, provided that Calico Ingress Gateway is enabled with a `GatewayAPI` resource.
+  Your existing access methods keep working alongside it.
   For more information, see [Configure access to the web console](../operations/cnx/access-the-manager.mdx).
-* Log batches are compressed on their way to the log ingestion endpoint.
-  Set `ingestionCompression` to `Zstd` (the default), `Gzip`, or `None` on the `LogCollector` resource for cluster nodes, or on the `NonClusterHost` resource for hosts and VMs.
+* Log batches are now compressed on their way to the log ingestion endpoint.
+  You can set `ingestionCompression` to `Zstd` (the default), `Gzip`, or `None`, on the `LogCollector` resource for cluster nodes or on the `NonClusterHost` resource for hosts and VMs.
   For more information, see [Log ingestion compression](../observability/elastic/overview.mdx#log-ingestion-compression).
+* The operator now exports Prometheus metrics for the status of each component, the expiry of TLS certificates, and the license.
+  Because component status uses the same conditions that `kubectl get tigerastatus` shows, you can alert when a component becomes degraded.
+  For more information, see [Operator metrics](../operations/monitor/metrics/operator-metrics.mdx).
+* A new **Flow Logs** page under **Service Graph** replaces the Flow Visualizer.
+  It lists flow logs that you can filter by time range, namespace, endpoint, reporter, protocol and port, action, and policy, and each flow expands to show its details, including the policies that allowed or denied it.
+* New **WAF Policies** and **WAF Plugins** pages under **Threat Defense** let you manage Gateway WAF from the web console.
+  You can create a WAF policy, attach it to a `Gateway` or an `HTTPRoute`, set it to **Detect** or **Block**, and choose the OWASP Core Rule Set paranoia level.
+  For more information, see [Gateway WAF](../threat/gateway-waf/overview.mdx).
 
 {/* End 3.24.0-3.0 enhancements */}
 
@@ -186,6 +182,8 @@ You should consider migrating away from a deprecated feature before it is remove
 ### Deprecated and removed features in this release
 
 * The compliance reporting feature has been removed from the $[prodname] web console.
+* The Flow Visualizer has been removed from the web console.
+  Use the **Flow Logs** page under **Service Graph** instead.
 * $[prodname] is moving the `projectcalico.org/v3` API from the aggregated API server to native Kubernetes CRDs.
   Both mechanisms will be supported until native v3 CRDs are compatible with all supported platforms, after which the aggregated API server will be removed.
 * The license agent has been removed.
@@ -216,10 +214,9 @@ For each change that needs action before, during, or after an upgrade, see [Upgr
 Add upgrade notes to the upgrade notes page in the same version tree as this page, not to this section.
 If the note also applies to upgrades to the next minor version, add it to the page in calico-enterprise/ too.
 If a note applies only from a patch release, say so in its first sentence, for example: This affects you if you upgrade to 3.24.2 or later.
-Add a #### subsection here only for a change that applies between early preview releases of 3.24.
-Before the first subsection, add this line: The following notes apply only if you upgrade from an earlier 3.24 early preview release.
-Above each subsection, add a comment that names the release and the source PR, as on the upgrade notes page.
-Remove the line and the subsections at general availability.
+If a note applies only between early preview releases of 3.24, it also goes on the upgrade notes page.
+Say so in its first sentence, for example: This affects you only if you upgrade from a 3.24 early preview release.
+Remove those notes at general availability.
 */}
 
 ## Release details

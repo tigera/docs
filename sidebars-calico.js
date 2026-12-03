@@ -177,6 +177,7 @@ module.exports = {
             id: 'operations/upgrading/index'
           },
           items: [
+            'operations/upgrading/upgrade-notes',
             'operations/upgrading/kubernetes-upgrade',
             'operations/upgrading/openshift-upgrade',
             'operations/upgrading/openstack-upgrade',
@@ -712,11 +713,14 @@ module.exports = {
             'reference/resources/bgpfilter',
             'reference/resources/blockaffinity',
             'reference/resources/caliconodestatus',
+            'reference/resources/clusterinformation',
             'reference/resources/datastoremigration',
             'reference/resources/felixconfig',
             'reference/resources/globalnetworkpolicy',
             'reference/resources/globalnetworkset',
             'reference/resources/hostendpoint',
+            'reference/resources/ipamblock',
+            'reference/resources/ipamhandle',
             'reference/resources/ippool',
             'reference/resources/ipreservation',
             'reference/resources/ipamconfig',
