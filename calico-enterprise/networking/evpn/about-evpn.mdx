@@ -108,6 +108,7 @@ Each route carries a route distinguisher (RD) and one or more route targets:
 - The RD is the workload node's IP address, then a suffix that is unique to the segment in the cluster.
   kube-controllers picks the suffix, unless you set a fixed one.
 - By default, the segment exports and imports one route target: the cluster AS number, then the segment's VNI.
+  For example, it is `64512:10100` for VNI 10100 when BGPConfiguration sets no AS number.
   You can list your own route targets instead.
   A segment with no route target to export advertises nothing, but still works inside the cluster.
 
@@ -137,6 +138,21 @@ The routers follow the higher sequence, so traffic from outside goes to the new 
 A MAC can also move the other way, from the cluster to a host outside it.
 The higher sequence wins in both directions.
 A MAC that keeps moving is frozen as a duplicate, by default after 5 moves in 180 seconds, and $[prodname] raises an alarm.
+
+## What happens when parts fail
+
+Nodes learn the cluster's own workloads from the datastore, not from BGP.
+So traffic between workloads inside the cluster keeps working when edge nodes, routers, or sessions fail.
+
+| Failure | What happens |
+|---|---|
+| A BGP speaker restarts on one edge node | The other edge nodes keep advertising every route. Routers with graceful restart keep the restarted node's routes until its sessions are back |
+| One edge node fails | The other edge nodes keep advertising every route, and the nodes keep every outside route |
+| All edge nodes fail | Routers keep the cluster's routes for their graceful restart time, or drop them at once without graceful restart. Nodes keep the outside routes they have for `staleRouteTimeout`, 1 hour by default, then remove them |
+| One router, or one EVPN session, fails | Its routes turn stale. Nodes use a stale route only when no fresh one exists for the same MAC address, and drop it after `staleRouteTimeout` |
+| No edge node reaches Typha | The edge nodes keep advertising, so routers keep the cluster's routes. Nodes keep the outside routes they have for `staleRouteTimeout`. New and moved outside hosts don't reach the nodes until an edge node reaches Typha again |
+| Typha fails | Nodes keep their entries, and the BGP speakers keep their sessions. New moves wait until Typha is back |
+| Felix restarts | The node keeps its forwarding entries while Felix restarts |
 
 ## Overlay segments without EVPN
 

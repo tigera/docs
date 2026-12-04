@@ -123,6 +123,12 @@ This doesn't happen when the cluster's `bindMode` in BGPConfiguration is already
 Create one BGP peer for each router that your edge nodes peer with.
 The BGP speaker on each selected edge node opens a session to it.
 
+Peer each edge node with two routers that don't fail together.
+If every edge node peers with only one router, and that router loses its uplinks, the nodes lose every outside MAC address.
+
+The BGP speaker announces graceful restart with the BGP peer's `restartMode` and `maxRestartTime`, 120 seconds by default.
+A router with graceful restart then keeps the cluster's routes while a BGP speaker restarts.
+
 1. If the sessions use a password, store it in a Secret in the `calico-system` namespace, as for any [BGP password](../configuring/secure-bgp.mdx).
    Then let the BGP speaker read it:
 
@@ -198,6 +204,8 @@ Ask your network team to configure each router to:
   Use the L2VPN EVPN address family, and the password from the BGP peer, if any.
 - Hold the full EVPN table for the cluster's route targets.
   By default, the route target of a segment is the cluster AS number, then the segment's VNI.
+  For example, it is `64512:10100` for VNI 10100 when BGPConfiguration sets no AS number.
+- Use graceful restart for these sessions, so that the router keeps the cluster's routes while a BGP speaker restarts.
 - Use eBGP multi-hop or iBGP for these sessions.
   Single-hop eBGP can mark the cluster's routes invalid, because their next hop is a node IP, not the edge node.
 - Carry the segment's VNI to the hosts outside the cluster that share the segment.
@@ -207,7 +215,7 @@ Ask your network team to configure each router to:
 Create the overlay segment at a quiet time.
 The first overlay segment in the cluster restarts Felix once on every node, after a random delay of up to 30 seconds.
 
-1. Create an IP pool for the segment's workloads, inside the segment's subnet:
+1. Create an IP pool whose CIDR is equal to the segment's subnet:
 
    ```bash
    kubectl apply -f - <<EOF
@@ -216,7 +224,7 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
    metadata:
      name: vm-net
    spec:
-     cidr: 10.100.0.128/25
+     cidr: 10.100.0.0/24
      allowedUses: [L2Workload]
      ipipMode: Never
      vxlanMode: Never
@@ -224,10 +232,36 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
    EOF
    ```
 
-   Use a range of the subnet that the gateway and the hosts outside the cluster don't use.
    The pool must not be wider than the subnet.
+   Use a smaller pool, or several pools, only if you have a reason to subdivide.
 
-2. Create the overlay segment with an `evpn` block:
+   :::caution
+
+   The pool must cover the addresses of any VMs that you plan to move to the cluster.
+   A VM keeps its address only if $[prodname] IPAM assigns it, and IPAM assigns only addresses inside a pool.
+
+   :::
+
+2. If hosts outside the cluster already use addresses in the subnet, reserve them with an [IPReservation](../../reference/resources/ipreservation.mdx).
+   Then $[prodname] doesn't assign them to workloads:
+
+   ```bash
+   kubectl apply -f - <<EOF
+   apiVersion: projectcalico.org/v3
+   kind: IPReservation
+   metadata:
+     name: vm-net-in-use
+   spec:
+     reservedCIDRs:
+     - 10.100.0.0/26
+   EOF
+   ```
+
+   $[prodname] reserves the first and last addresses of the subnet, and the gateway of any route that you declare on the segment.
+   Reserve every other address that is in use.
+   An address that you request for a VM is not blocked by a reservation.
+
+3. Create the overlay segment with an `evpn` block:
 
    ```bash
    kubectl apply -f - <<EOF
@@ -257,8 +291,18 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
      To set your own, see [BGP EVPN support and limitations](../../reference/evpn-support.mdx#overlay-segment-fields-for-evpn).
    - To reach other subnets through a gateway on your fabric, add `routes` to the subnet.
      $[prodname] installs them in each workload on the segment.
+     For example, this sends traffic for `10.200.0.0/16` through the gateway `10.100.0.1`:
 
-3. Check that the segment is accepted:
+     ```yaml
+     subnets:
+     - cidr: 10.100.0.0/24
+       routes:
+       - destination: 10.200.0.0/16
+         action:
+           nextHop: 10.100.0.1
+     ```
+
+4. Check that the segment is accepted:
 
    ```bash
    kubectl get l2segment vm-net
@@ -368,6 +412,24 @@ The workload keeps its primary interface on the pod network, so it keeps cluster
        k8s.v1.cni.cncf.io/networks: vm-net
    ```
 
+### Keep a VM's IP address
+
+With `kubeVirtVMAddressPersistence`, a VM keeps its address over restarts and live migrations on its own.
+To give a VM a specific address the first time, for example when it moves from another platform, request it with the `ipAddrs` annotation on the VM's template.
+Name the interface by the network name in the VM's `spec.networks`, here `vm-net`:
+
+```yaml
+spec:
+  template:
+    metadata:
+      annotations:
+        cni.projectcalico.org/vm-net.ipAddrs: '["10.100.0.100"]'
+```
+
+The address must be inside a pool for the segment.
+It can't be the first or last address of the subnet, or the gateway of a route on the segment.
+For the other rules, such as recreating a VM with the same name, see [Set a VM's IP and MAC address](../l2-bridge/vm-identity.mdx).
+
 ### Attach the segment as the primary interface instead
 
 A workload can also have the segment as its primary interface, with no pod network.
@@ -388,7 +450,7 @@ $[prodname] network policy applies to workloads on the segment as to any pod.
 It covers traffic from other workloads and from hosts outside the cluster.
 Traffic from a host outside the cluster keeps the host's own IP address, so match it with `nets` or a network set.
 
-1. Allow only HTTPS from the hosts outside the cluster, here `10.100.0.0/25`, to the workloads' interfaces on the segment:
+1. Allow only HTTPS from the hosts outside the cluster, here `10.100.0.0/26`, to the workloads' interfaces on the segment:
 
    ```bash
    kubectl apply -f - <<EOF
@@ -404,7 +466,7 @@ Traffic from a host outside the cluster keeps the host's own IP address, so matc
      - action: Allow
        protocol: TCP
        source:
-         nets: [10.100.0.0/25]
+         nets: [10.100.0.0/26]
        destination:
          ports: [443]
    EOF
