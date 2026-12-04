@@ -192,6 +192,110 @@ While it is degraded, the operator stops updating the monitoring resources it ma
 
 For more information, see [Operator metrics](../../../operations/monitor/metrics/operator-metrics.mdx).
 
+{/* 3.24 EP3 · calico-private#14192, calico-private#15892 */}
+
+## The Tigera Operator tolerates fewer taints
+
+This affects you if your nodes carry custom taints, such as taints for dedicated or infrastructure nodes, and the Tigera Operator runs on those nodes.
+
+The operator no longer tolerates every taint.
+It now tolerates only these taints:
+
+- `CriticalAddonsOnly`
+- `node-role.kubernetes.io/control-plane` and `node-role.kubernetes.io/master`
+- `node.kubernetes.io/not-ready` and `node.kubernetes.io/network-unavailable`
+- `node.cloudprovider.kubernetes.io/uninitialized`
+- `kubernetes.io/arch`
+
+If the operator can run only on nodes with other taints, the new operator pod stays `Pending` and the upgrade stops.
+If you install with Helm and your values file sets `tolerations`, your setting replaces the new default, so this change does not affect you.
+
+1. **Before you upgrade**, list the taints on your nodes:
+
+   ```bash
+   kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints
+   ```
+
+2. **Before you upgrade**, find the node that runs the operator:
+
+   ```bash
+   kubectl get pods -n tigera-operator -o wide
+   ```
+
+3. If the operator can run only on nodes with a taint that is not in the list, add a toleration for that taint.
+   If you install with Helm, add it to `tolerations` in your values file, together with the default tolerations you still need.
+   To see the defaults, run `helm show values` on the new chart.
+   If you install with manifests, add it to the `tigera-operator` deployment in the new manifest before you apply it.
+4. Upgrade $[prodname].
+
+{/* 3.24 EP3 · calico-private#13694, calico-private#14117 */}
+
+## Helm values split the operator image path differently
+
+This affects you if you install with Helm and your values file sets `tigeraOperator.registry` but not `tigeraOperator.image`, for example to pull the operator from a private registry.
+
+The chart builds the operator image path from these two values, and their defaults have changed:
+
+| Value | 3.23 and earlier | 3.24 |
+| --- | --- | --- |
+| `tigeraOperator.registry` | `quay.io` | `quay.io/tigera` |
+| `tigeraOperator.image` | `tigera/operator` | `operator` |
+
+If you set only the registry, the chart now pulls `<your registry>/operator` instead of `<your registry>/tigera/operator`.
+The image is not there, so the operator pod cannot start.
+
+1. **Before you upgrade**, check whether your values file sets `tigeraOperator.registry`.
+2. If it does, also set `tigeraOperator.image` to the path of the operator image in your registry, for example `tigera/operator`.
+3. Upgrade $[prodname].
+
+{/* 3.24 EP2 · calico-private#11359; 3.24 EP3 · calico-private#13913, calico-private#15241 */}
+
+## Limits on policy rules, selectors, and network sets
+
+This affects you if you generate $[prodname] network policy or network sets programmatically, or have policies with very large rule lists, address lists, or selectors.
+
+Policy, network set, and BGP peer resources now declare size limits in their CRD schemas, which the Kubernetes API server enforces on every write:
+
+| Field | Limit |
+| --- | --- |
+| Ingress rules, egress rules | 1024 each per policy |
+| Policy `selector`, `namespaceSelector`, `serviceAccountSelector`, and selectors in rules | 1024 characters |
+| `nets`, `notNets` | 256 entries per rule |
+| `ports`, `notPorts` | 50 entries per rule |
+| HTTP `methods`, `paths` | 20 entries per rule |
+| Network set and global network set `nets` | 100,000 entries |
+| BGP peer `nodeSelector`, `peerSelector`, `localWorkloadSelector` | 1024 characters |
+
+Resources already stored keep working, and an update that does not touch an over-limit field is still accepted, because Kubernetes ratchets CRD validation.
+What fails is creating a resource over a limit, or updating the field that exceeds one.
+
+1. **Before you upgrade**, check whether any existing policy, network set, or BGP peer exceeds a limit, and whether the tooling that generates them can produce one that does.
+2. Split any resource that exceeds a limit, or narrow the field that does.
+3. Upgrade $[prodname].
+
+{/* 3.24 EP3 · calico-private#14703 */}
+
+## Denied packet metrics add the rule direction
+
+This affects you if your Prometheus queries, recording rules, alerts, or dashboards match the `policy` label of the `calico_denied_packets` or `calico_denied_bytes` metrics.
+
+The `policy` label now includes the direction of the rule that denied the traffic, `I` for ingress or `E` for egress.
+The direction goes before the rule index:
+
+```
+<tier>|<kind>|[<namespace>/]<name>|<direction>|<rule index>|deny
+```
+
+For example, `default|NetworkPolicy|prod/web|0|deny` becomes `default|NetworkPolicy|prod/web|I|0|deny`.
+If you upgrade from 3.22, the label also gains the policy kind, which was added in 3.23.
+Queries that match the old value stop matching, and they do not report an error.
+The built-in alert that $[prodname] installs does not use the label, so it keeps working.
+
+1. **Before you upgrade**, find the queries, rules, alerts, and dashboards that match the `policy` label of these metrics.
+2. Update each match to the new format.
+   While nodes are upgrading, some report the old format and some the new one, so use a regular expression that accepts both until the upgrade is done.
+3. Upgrade $[prodname].
+
 {/* 3.24 */}
 
 ## Compliance is removed
