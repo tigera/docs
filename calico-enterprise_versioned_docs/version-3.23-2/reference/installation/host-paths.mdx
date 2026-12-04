@@ -1,20 +1,31 @@
 ---
-description: Host paths that each Calico Enterprise 3.23 component mounts, with the access mode and the condition for each path.
+description: Look up every host path that Calico Enterprise components mount, with the volume name, the access mode, and the condition that adds each path.
+content_type: reference
 ---
-
-{/* User story: As a platform engineer who runs admission policies that allow-list host paths, I want a list of every host path each Calico Enterprise component mounts, so I can keep my allow-list accurate. */}
 
 # Host paths used by Calico Enterprise components
 
+{/* User story: As a platform engineer who runs admission policies that allow-list host paths, I want a list of every host path each Calico Enterprise component mounts, so I can keep my allow-list accurate. */}
+
 Several $[prodname] components mount directories or files from the host node.
-If an admission policy, such as Kyverno or OPA Gatekeeper, limits the host paths that pods can use, it must allow these paths, or the admission controller rejects the component's pods.
+Admission policies that limit host paths, such as Kyverno or OPA Gatekeeper policies, reject pods that use a path the policy doesn't allow.
+This page lists the host path volumes that the operator adds to $[prodname] workloads, one table for each component.
 
-The tables list the host path volumes that the operator adds to $[prodname] workloads in 3.23.
-Each table lists the host paths for one component:
+Every table has the same columns:
 
+- **Host path** is the path on the node.
 - **Volume** is the volume name in the pod spec.
 - **Access** is read-only or read-write. "Bidirectional" and "HostToContainer" name the mount propagation mode, where one is set. Bidirectional propagation requires a privileged container. "Not mounted" means the volume is declared in the pod spec but no container mounts it. Policies that inspect pod volumes still see it.
 - **When present** says whether the path is always there or depends on your configuration.
+
+## Tigera Operator
+
+The `tigera-operator` Deployment runs in the `tigera-operator` namespace.
+The operator manifest and the Helm chart add this path, not the Installation resource.
+
+| Host path | Volume | Access | When present |
+| --- | --- | --- | --- |
+| `/var/lib/calico` | `var-lib-calico` | Read-only | Always |
 
 ## calico-node
 
@@ -35,11 +46,13 @@ The `calico-node` DaemonSet runs on every Linux node, in the `calico-system` nam
 | CNI binary directory | `cni-bin-dir` | Read-write | When the CNI plugin is Calico |
 | CNI configuration directory | `cni-net-dir` | Read-write | When the CNI plugin is Calico |
 | `/var/log/calico/cni` | `cni-log-dir` | Not mounted | When the CNI plugin is Calico |
-| FlexVolume directory, plus `nodeagent~uds` | `flexvol-driver-host` | Read-write | Unless `flexVolumePath` is `None` |
+| FlexVolume directory, plus `nodeagent~uds` | `flexvol-driver-host` | Read-write | Always, for the init container. When `flexVolumePath` is `None`, the path is the FlexVolume root directory instead. |
 | `/var/lib/calico/felix-plugins` | `felix-plugins` | Read-only | When the Linux data plane is VPP |
 
 The CNI and FlexVolume directories depend on your platform.
 See [Default CNI and FlexVolume directories](#default-cni-and-flexvolume-directories).
+
+{/* From 3.23.4 (operator v1.42.9, tigera/operator#5382), flexVolumePath None mounts the FlexVolume root instead of dropping the volume. Cluster-verified on 3.23.5. */}
 
 ## calico-node for Windows
 
@@ -157,15 +170,16 @@ Their host paths come from the upstream Istio charts, not from the Installation 
 
 The operator sets these directories when the Installation resource does not.
 You can set the CNI directories with `cni.binDir` and `cni.confDir`, the Windows CNI directories with `windowsNodes`, and the FlexVolume directory with `flexVolumePath`.
+The FlexVolume root directory is the path that `calico-node` mounts when `flexVolumePath` is `None`.
 For details, see the [Installation resource reference](api.mdx#installationspec).
 
-| Platform | CNI binary directory | CNI configuration directory | FlexVolume directory |
-| --- | --- | --- | --- |
-| OpenShift | `/var/lib/cni/bin` | `/var/run/multus/cni/net.d` | `/etc/kubernetes/kubelet-plugins/volume/exec/` |
-| GKE | `/home/kubernetes/bin` | `/etc/cni/net.d` | `/home/kubernetes/flexvolume/` |
-| AKS | `/opt/cni/bin` | `/etc/cni/net.d` | `/etc/kubernetes/volumeplugins/` |
-| RKE2 | `/opt/cni/bin` | `/etc/cni/net.d` | `/var/lib/kubelet/volumeplugins/` |
-| All others | `/opt/cni/bin` | `/etc/cni/net.d` | `/usr/libexec/kubernetes/kubelet-plugins/volume/exec/` |
+| Platform | CNI binary directory | CNI configuration directory | FlexVolume directory | FlexVolume root directory |
+| --- | --- | --- | --- | --- |
+| OpenShift | `/var/lib/cni/bin` | `/var/run/multus/cni/net.d` | `/etc/kubernetes/kubelet-plugins/volume/exec/` | `/etc/kubernetes` |
+| GKE | `/home/kubernetes/bin` | `/etc/cni/net.d` | `/home/kubernetes/flexvolume/` | `/home/kubernetes` |
+| AKS | `/opt/cni/bin` | `/etc/cni/net.d` | `/etc/kubernetes/volumeplugins/` | `/etc/kubernetes` |
+| RKE2 | `/opt/cni/bin` | `/etc/cni/net.d` | `/var/lib/kubelet/volumeplugins/` | `/var/lib/kubelet` |
+| All others | `/opt/cni/bin` | `/etc/cni/net.d` | `/usr/libexec/kubernetes/kubelet-plugins/volume/exec/` | `/usr` |
 
 On Windows nodes, the CNI binary and configuration directories default to `/k/azurecni/bin` and `/k/azurecni/netconf` on AKS, `/Program Files/Amazon/EKS/cni` and `/Program Files/Amazon/EKS/cni/config` on EKS, and `/opt/cni/bin` and `/etc/cni/net.d` elsewhere.
 The Windows CNI log directory is `/var/log/calico/cni`.
