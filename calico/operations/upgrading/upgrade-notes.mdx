@@ -241,9 +241,8 @@ OpenStack clusters do not run kube-controllers, so the migration has to be run o
 
 ## Known issues when downgrading from $[prodname] 3.34 to an earlier version
 
-Two changes in 3.34 block a downgrade to 3.33 or earlier unless you intervene by hand.
-You hit them in order: the first stops the downgrade before any component changes, and the second takes effect once components roll back.
-Read both before you start.
+Two changes in 3.34 block a downgrade to 3.33 or earlier.
+Prepare the cluster as described in [Downgrade from 3.34](#downgrade-from-334) before you apply the earlier release's manifests.
 
 ### The ClusterNetworkPolicy CRD cannot be downgraded
 
@@ -251,7 +250,7 @@ Read both before you start.
 The Kubernetes API server adds `v1beta1` to the CRD's `status.storedVersions` as soon as the CRD is installed, even if no `ClusterNetworkPolicy` exists.
 The CRD in earlier releases serves only `v1alpha2`, and the API server rejects a CRD update that drops a version listed in `storedVersions`.
 
-Applying the earlier release's CRDs fails with:
+Without preparation, applying the earlier release's CRDs fails with:
 
 ```
 The CustomResourceDefinition "clusternetworkpolicies.policy.networking.k8s.io" is invalid: status.storedVersions[0]: Invalid value: "v1beta1": missing from spec.versions; v1beta1 was previously a storage version, and must remain in spec.versions until a storage migration ensures no data remains persisted in v1beta1 and removes v1beta1 from status.storedVersions
@@ -259,7 +258,33 @@ The CustomResourceDefinition "clusternetworkpolicies.policy.networking.k8s.io" i
 
 If the operator manages your CRDs, it logs `Error creating / updating CRD resource` repeatedly, leaves every component on 3.34, and reports the `calico` TigeraStatus as degraded.
 
-1. **Before you downgrade**, if you have any `ClusterNetworkPolicy` resources, save them in `v1alpha2` form and delete them.
+### Pods cannot be created or deleted after the downgrade
+
+3.34 adds the `protect-cni-annotations.projectcalico.org` ValidatingAdmissionPolicy, which stops anyone without the `projectcalico.org/cniannotations` grant from changing the pod annotations that the $[prodname] CNI plugin writes.
+$[prodname] grants the CNI plugin access through its ClusterRole.
+An earlier release rewrites that ClusterRole without the grant, but leaves the policy in place because it does not know about it.
+The CNI plugin is then denied on every pod sandbox create and delete.
+
+Without preparation, new pods on every node stay in `ContainerCreating` after the downgrade, and deleted pods stay in `Terminating`.
+Running pods keep working.
+Pod events show:
+
+```
+plugin type="calico" failed (add): connection is unauthorized: pods "<pod>" is forbidden: ValidatingAdmissionPolicy 'protect-cni-annotations.projectcalico.org' with binding 'protect-cni-annotations.projectcalico.org' denied request: Only identities allowed to write cniannotations.projectcalico.org, or to delete this policy, may set, change or remove these pod annotations: cni.projectcalico.org/podIP, cni.projectcalico.org/podIPs, cni.projectcalico.org/containerID
+```
+
+### Downgrade from 3.34
+
+Fix both issues while nothing can undo the fix, then apply the earlier release's manifests.
+These steps also recover a downgrade that is already stuck on either issue.
+
+1. If you use the operator, stop it, so that it does not re-create the CRD version or the policy that the next steps change:
+
+   ```bash
+   kubectl scale deployment tigera-operator -n tigera-operator --replicas=0
+   ```
+
+2. If you have any `ClusterNetworkPolicy` resources, save them in `v1alpha2` form and delete them.
    The next step is safe only when none exist.
    The policies stop being enforced until you re-create them.
 
@@ -268,7 +293,7 @@ If the operator manages your CRDs, it logs `Error creating / updating CRD resour
    kubectl delete clusternetworkpolicies --all
    ```
 
-2. Make `v1alpha2` the storage version, then remove `v1beta1` from `storedVersions`:
+3. Make `v1alpha2` the storage version of the `ClusterNetworkPolicy` CRD, then remove `v1beta1` from `storedVersions`:
 
    ```bash
    kubectl patch crd clusternetworkpolicies.policy.networking.k8s.io --type=json -p '[
@@ -279,39 +304,16 @@ If the operator manages your CRDs, it logs `Error creating / updating CRD resour
    kubectl patch crd clusternetworkpolicies.policy.networking.k8s.io --subresource=status --type=merge -p '{"status":{"storedVersions":["v1alpha2"]}}'
    ```
 
-3. Downgrade $[prodname]. Then work around the next issue.
-4. Remove `metadata.resourceVersion` and `metadata.uid` from each policy in `cnp-backup.yaml`, then re-create the policies:
-
-   ```bash
-   kubectl create -f cnp-backup.yaml
-   ```
-
-### Pods cannot be created or deleted after the downgrade
-
-3.34 adds the `protect-cni-annotations.projectcalico.org` ValidatingAdmissionPolicy, which stops anyone without the `projectcalico.org/cniannotations` grant from changing the pod annotations that the $[prodname] CNI plugin writes.
-$[prodname] grants the CNI plugin access through its ClusterRole.
-An earlier release rewrites that ClusterRole without the grant, but leaves the policy in place because it does not know about it.
-The CNI plugin is then denied on every pod sandbox create and delete.
-
-New pods on every node stay in `ContainerCreating`, and deleted pods stay in `Terminating`.
-Running pods keep working.
-Pod events show:
-
-```
-plugin type="calico" failed (add): connection is unauthorized: pods "<pod>" is forbidden: ValidatingAdmissionPolicy 'protect-cni-annotations.projectcalico.org' with binding 'protect-cni-annotations.projectcalico.org' denied request: Only identities allowed to write cniannotations.projectcalico.org, or to delete this policy, may set, change or remove these pod annotations: cni.projectcalico.org/podIP, cni.projectcalico.org/podIPs, cni.projectcalico.org/containerID
-```
-
-1. Apply the earlier release's manifests.
-   If you use the operator, wait for the earlier operator to replace the 3.34 one, which would otherwise re-create the policy:
-
-   ```bash
-   kubectl rollout status deployment tigera-operator -n tigera-operator
-   ```
-
-2. Delete the policy and its binding:
+4. Delete the `protect-cni-annotations.projectcalico.org` policy and its binding:
 
    ```bash
    kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy protect-cni-annotations.projectcalico.org
    ```
 
-   Pods that were stuck recover within a few minutes, and the rollback completes.
+5. Apply the earlier release's manifests.
+   For the operator, applying `tigera-operator.yaml` restores the operator's replica count.
+6. Remove `metadata.resourceVersion` and `metadata.uid` from each policy in `cnp-backup.yaml`, then re-create the policies:
+
+   ```bash
+   kubectl create -f cnp-backup.yaml
+   ```
