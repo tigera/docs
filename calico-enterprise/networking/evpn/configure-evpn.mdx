@@ -15,6 +15,7 @@ lifecycle_feature: BGP EVPN
 Connect KubeVirt VMs and pods on a $[prodname] overlay segment to your data center fabric over BGP EVPN.
 When you finish, the workloads on the segment share a layer 2 broadcast domain with hosts outside the cluster.
 For how this works, see [About BGP EVPN](about-evpn.mdx).
+If the segment only needs to connect workloads inside the cluster, see [Use the segment only inside the cluster](#use-the-segment-only-inside-the-cluster).
 
 ## Before you begin
 
@@ -28,6 +29,8 @@ For how this works, see [About BGP EVPN](about-evpn.mdx).
   kubectl get nodes -o custom-columns='NODE:.metadata.name,OVERLAY:.status.conditions[?(@.type=="CalicoOverlaySegmentsSupported")].status'
   ```
 
+- [Multus](../configuring/multiple-networks.mdx) is installed, to attach the segment to workloads as an additional interface.
+  OpenShift includes Multus by default.
 - For KubeVirt VMs, `kubeVirtVMAddressPersistence` in the [IPAM configuration](../../reference/resources/ipamconfig.mdx) is not `Disabled`.
   Without it, a VM gets a new IP address when it restarts, and live migration is refused.
 - Each VM interface on the segment has a fixed MAC address, set in the VM spec or by KubeMacPool.
@@ -45,27 +48,34 @@ For how this works, see [About BGP EVPN](about-evpn.mdx).
 
 - IPv4 only.
 - Only ARP and unknown unicast traffic is flooded. DHCP from outside the cluster and multicast protocols such as VRRP don't work on the segment.
-- Workloads on the segment reach other subnets only through a gateway on your fabric.
+- Traffic sent over the segment reaches other subnets only through a gateway on your fabric.
 
 For the full list, see [BGP EVPN support and limitations](../../reference/evpn-support.mdx).
 
 ## Choose the nodes for the segment's workloads
 
-A VM on an overlay segment must run on a node that can run overlay segments.
+A workload on an overlay segment must run on a node that can run overlay segments.
 On any other node, its segment interface stays down.
 
-1. Label the nodes where `CalicoOverlaySegmentsSupported` is `True`:
+1. Label the nodes where `CalicoOverlaySegmentsSupported` is `True`.
+   This command labels all of them:
 
    ```bash
-   kubectl label node <node-name> projectcalico.org/overlay-segments=supported
+   kubectl get nodes --no-headers \
+     -o custom-columns='NODE:.metadata.name,OVERLAY:.status.conditions[?(@.type=="CalicoOverlaySegmentsSupported")].status' \
+     | awk '$2 == "True" {print $1}' \
+     | xargs -I{} kubectl label node {} overlay-segments=supported --overwrite
    ```
 
-2. Give each VM on the segment a matching `nodeSelector`.
-   KubeVirt copies it to the VM's pods, including the target pod of a live migration.
+   You choose this label, and you can use any other.
+   $[prodname] doesn't set or remove it, so label new nodes too, and remove the label from a node whose condition turns `False`.
+
+2. Give each workload on the segment a matching `nodeSelector`.
+   For a VM, KubeVirt copies it to the VM's pods, including the target pod of a live migration.
 
 ## Set up the edge nodes
 
-Edge nodes run the $[prodname] BGP speaker, which peers your routers.
+Edge nodes run the $[prodname] BGP speaker, which peers with your routers.
 Use at least two edge nodes, so that the fabric keeps the cluster's routes while one of them restarts.
 
 Do these steps one edge node at a time, at a quiet time.
@@ -106,7 +116,7 @@ This doesn't happen when the cluster's `bindMode` in BGPConfiguration is already
 
 ## Create the EVPN BGP peers
 
-Create one BGP peer for each router that your edge nodes peer.
+Create one BGP peer for each router that your edge nodes peer with.
 The BGP speaker on each selected edge node opens a session to it.
 
 1. If the sessions use a password, store it in a Secret in the `calico-system` namespace, as for any [BGP password](../configuring/secure-bgp.mdx).
@@ -180,7 +190,7 @@ The BGP speaker on each selected edge node opens a session to it.
 
 Ask your network team to configure each router to:
 
-- Add one BGP neighbor for each edge node that peers it, at that node's speaker IP, or its node IP if BGP is not enabled.
+- Add one BGP neighbor for each edge node that peers with it, at that node's speaker IP, or its node IP if BGP is not enabled.
   Use the L2VPN EVPN address family, and the password from the BGP peer, if any.
 - Hold the full EVPN table for the cluster's route targets.
   By default, the route target of a segment is the cluster AS number, then the segment's VNI.
@@ -230,10 +240,6 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
          evpn: {}
      subnets:
      - cidr: 10.100.0.0/24
-       routes:
-       - destination: 0.0.0.0/0
-         action:
-           nextHop: 10.100.0.1
    EOF
    ```
 
@@ -243,7 +249,8 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
      Set it before the first workloads start. If you leave it out, it is the host MTU minus 50, at most 1500.
    - `evpn: {}` turns EVPN on with the default route distinguisher and route target.
      To set your own, see [BGP EVPN support and limitations](../../reference/evpn-support.mdx#overlay-segment-fields-for-evpn).
-   - `routes` sets the routes in each workload. Here, the default route goes to a gateway on your fabric.
+   - To reach other subnets through a gateway on your fabric, add `routes` to the subnet.
+     $[prodname] installs them in each workload on the segment.
 
 3. Check that the segment is accepted:
 
@@ -253,10 +260,65 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
 
    `ACCEPTED` is `True`. If it is `False`, see [Troubleshoot BGP EVPN](troubleshoot.mdx#the-segment-is-not-accepted).
 
+## Set the multi-interface mode
+
+$[prodname] has to be told that Multus is in use.
+
+1. Check the current value:
+
+   ```bash
+   kubectl get installation default -o jsonpath='{.spec.calicoNetwork.multiInterfaceMode}'
+   ```
+
+2. If it is not `Multus`, set it:
+
+   ```bash
+   kubectl patch installation default --type=merge \
+     -p '{"spec":{"calicoNetwork":{"multiInterfaceMode":"Multus"}}}'
+   ```
+
+3. Wait for `tigerastatus` to report all components as available:
+
+   ```bash
+   kubectl get tigerastatus
+   ```
+
 ## Attach workloads to the segment
 
-1. Attach a VM.
-   Set the `cni.projectcalico.org/l2Segment` annotation on the VM's template, a fixed MAC address on the interface, and the `nodeSelector` from earlier:
+Attach the segment as an additional interface.
+The workload keeps its primary interface on the pod network, so it keeps cluster DNS and Services.
+
+1. Create a NetworkAttachmentDefinition for the segment, in the namespace where your workloads run:
+
+   ```yaml {9}
+   apiVersion: 'k8s.cni.cncf.io/v1'
+   kind: NetworkAttachmentDefinition
+   metadata:
+     name: vm-net
+   spec:
+     config: '{
+       "cniVersion": "0.3.1",
+       "type": "calico",
+       "l2Segment": "vm-net",
+       "datastore_type": "kubernetes",
+       "ipam": {
+         "type": "calico-ipam"
+       },
+       "policy": {
+         "type": "k8s"
+       },
+       "kubernetes": {
+         "kubeconfig": "/var/run/multus/cni/net.d/calico-kubeconfig"
+       }
+       }'
+   ```
+
+   `l2Segment` names the segment. $[prodname] IPAM assigns the address from the segment's IP pool.
+   Declare `cniVersion` as `1.0.0` or lower.
+
+2. Attach a VM.
+   Add an interface with a fixed MAC address and a network that names the attachment definition, beside the pod network.
+   Add a label for policy, and the `nodeSelector` from earlier:
 
    ```yaml
    apiVersion: kubevirt.io/v1
@@ -267,27 +329,82 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
      runStrategy: Always
      template:
        metadata:
+         labels:
+           segment: vm-net
          annotations:
-           cni.projectcalico.org/l2Segment: vm-net
            kubevirt.io/allow-pod-bridge-network-live-migration: "true"
        spec:
          nodeSelector:
-           projectcalico.org/overlay-segments: supported
+           overlay-segments: supported
          domain:
            devices:
              interfaces:
              - name: default
                bridge: {}
+             - name: vm-net
+               bridge: {}
                macAddress: "02:00:00:00:10:01"
          networks:
          - name: default
            pod: {}
+         - name: vm-net
+           multus:
+             networkName: vm-net
    ```
 
-   The annotation attaches the VM's primary interface.
-   For a secondary interface, set `l2Segment` in the $[prodname] CNI configuration of its NetworkAttachmentDefinition instead.
+   KubeVirt serves the address of each interface over DHCP inside the VM.
 
-2. To attach a pod, set the same annotation on the pod.
+3. To attach a pod, add the attachment definition to the pod's annotations, with the same `nodeSelector`:
+
+   ```yaml
+   metadata:
+     annotations:
+       k8s.v1.cni.cncf.io/networks: vm-net
+   ```
+
+### Attach the segment as the primary interface instead
+
+A workload can also have the segment as its primary interface, with no pod network.
+Set the `cni.projectcalico.org/l2Segment: vm-net` annotation on the pod, or on the VM's template, and leave out the attachment definition.
+This doesn't need Multus.
+
+:::caution
+
+A workload with the segment as its primary interface has no cluster DNS and no Kubernetes Services.
+KubeVirt still gives such a VM the cluster DNS address over DHCP, which the VM can't reach.
+Configure the guest with a DNS server that it can reach on the segment.
+
+:::
+
+## Secure the segment with network policy
+
+$[prodname] network policy applies to workloads on the segment as to any pod.
+It covers traffic from other workloads and from hosts outside the cluster.
+Traffic from a host outside the cluster keeps the host's own IP address, so match it with `nets` or a network set.
+
+1. Allow only HTTPS from the hosts outside the cluster, here `10.100.0.0/25`, to the VMs labelled `segment: vm-net`:
+
+   ```bash
+   kubectl apply -f - <<EOF
+   apiVersion: projectcalico.org/v3
+   kind: NetworkPolicy
+   metadata:
+     name: vm-net-allow-https
+     namespace: default
+   spec:
+     selector: segment == 'vm-net'
+     types: [Ingress]
+     ingress:
+     - action: Allow
+       protocol: TCP
+       source:
+         nets: [10.100.0.0/25]
+       destination:
+         ports: [443]
+   EOF
+   ```
+
+   Because the policy selects the VMs, all other traffic to them is denied, as for any workload.
 
 ## Verify
 
@@ -306,6 +423,17 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
 3. From a VM on the segment, ping a host outside the cluster on the same subnet.
    Then run a long transfer over TCP, for example a large file copy, in both directions.
    A long transfer finds MTU problems that a ping doesn't.
+
+## Use the segment only inside the cluster
+
+An overlay segment without EVPN connects workloads inside the cluster only.
+You need no edge nodes, BGP peers or routers, and BGP doesn't have to be enabled.
+The nodes only need to reach each other on UDP port 4789.
+
+1. Follow [Choose the nodes for the segment's workloads](#choose-the-nodes-for-the-segments-workloads).
+2. Follow [Create the segment](#create-the-segment), and leave out the `evpn` block.
+3. Follow [Set the multi-interface mode](#set-the-multi-interface-mode) and [Attach workloads to the segment](#attach-workloads-to-the-segment).
+4. From a workload on the segment, ping a workload on another node, then run a long TCP transfer to it.
 
 ## Change a running segment
 

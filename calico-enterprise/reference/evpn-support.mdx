@@ -59,10 +59,26 @@ This page lists what the tech preview supports, its limits, the fields it adds, 
 | Limit | Value |
 |---|---|
 | EVPN routes that one router may send to one edge node | 250,000. Past the limit, the session closes. See [Troubleshoot BGP EVPN](../networking/evpn/troubleshoot.mdx#an-evpn-session-closes-again-and-again) |
-| Routers for one external MAC address | 64 |
-| Outside VXLAN endpoints in one segment's flood list | 1,024 |
+| IP addresses for one external MAC address | 8. The node doesn't answer ARP itself for the others |
+| Routers recorded for one external MAC address or outside VXLAN endpoint | 64 |
+| Outside VXLAN endpoints in one segment's flood list | 1,024. Broadcast and unknown traffic from the cluster doesn't reach the others |
 | Subnets for each segment | One IPv4 subnet |
 | Route targets for each list | 16 |
+
+## Security
+
+- **VXLAN from outside the cluster.** Felix lets VXLAN on a segment's VNI in ahead of host endpoint policy only from cluster nodes.
+  It does the same for the outside VXLAN endpoints in that segment's flood list.
+  The flood list holds the endpoints that the routers announced with inclusive multicast routes.
+  Any other VXLAN goes through host endpoint policy.
+- **Workload traffic.** $[prodname] network policy applies at each workload's interface on the segment.
+  It covers traffic from other workloads and from hosts outside the cluster.
+- **Received routes.** The BGP speaker uses a route only when its VNI and import route targets match an EVPN segment.
+  Each router may send at most 250,000 routes to one edge node.
+- **No transit.** Routes that one router sends are never passed on to another router.
+- **Sessions.** EVPN sessions can use a BGP password from a Secret. The BGP speaker reads only the Secrets that you let its service account read.
+- **Route stream to Typha.** Each edge node streams the routers' routes to Typha over mutual TLS.
+  Typha accepts a stream only with the BGP speaker's certificate, and only from a node with the edge label.
 
 ## Edge node settings
 
@@ -174,9 +190,23 @@ kube-controllers writes these fields.
 
 ## Metrics
 
+### What to alert on
+
+| Alert when | Metric | Means |
+|---|---|---|
+| A session is down | `calico_bgp_speaker_sessions{state="Down"}` above 0 | An edge node has no EVPN session to a router |
+| The route limit closed a session | `calico_bgp_speaker_route_limit_closes_total` increases | A router sent more than 250,000 routes |
+| A MAC alarm is active | `calico_bgp_speaker_mac_alarms` above 0 on any edge node | A MAC address clashes with the fabric. See the Events on the workload's pod |
+| Typha may miss routes | `typha_evpn_view_incomplete` is 1 | Nodes may not have every outside route |
+| No edge node reaches Typha | `typha_evpn_edge_nodes_connected` is 0 while edge nodes exist | Nodes get no updates of outside routes |
+| A node can't run overlay segments | `felix_overlay_segments_supported` is 0 on a node with segment workloads | Segment interfaces on that node stay down |
+| A segment's MTU doesn't fit | `felix_overlay_segments_mtu_not_fitting` above 0 | Large frames on the segment are dropped |
+| A segment advertises nothing | `calico_evpn_segments_four_octet_cluster_asn` above 0 | Set route targets on the segment |
+
 ### BGP speaker
 
 The BGP speaker serves metrics on port 9901 on each edge node.
+The $[prodname] Prometheus scrapes them with the `calico-bgp-speaker-metrics` ServiceMonitor.
 
 | Metric | Labels | Description |
 |---|---|---|
@@ -193,35 +223,13 @@ The BGP speaker serves metrics on port 9901 on each edge node.
 | `calico_bgp_speaker_entries_over_limit` | | External MAC addresses and flood lists cut to the limits |
 | `calico_bgp_speaker_typha_streams` | | Typhas that this BGP speaker streams its routes to |
 
-### Felix
+### Felix, Typha and kube-controllers
 
-| Metric | Description |
-|---|---|
-| `felix_overlay_segments_supported` | 1 when the node can run overlay segments |
-| `felix_overlay_segments_mtu_not_fitting` | Active overlay segments whose MTU doesn't fit the node |
-| `felix_evpn_fdb_entries` | Remote MAC addresses on the node's VXLAN device for overlay segments |
-| `felix_evpn_flood_entries` | Flood entries on that device: one for each remote VXLAN endpoint in each VNI |
-| `felix_evpn_stale_entries_in_use` | Entries that point to the endpoint of a stale external route |
-| `felix_evpn_ownership_conflicts` | MAC addresses that both a cluster workload and an external route claim |
+For their EVPN and overlay segment metrics, see:
 
-### Typha
-
-| Metric | Labels | Description |
-|---|---|---|
-| `typha_evpn_edge_nodes_connected` | | Edge nodes whose route stream is open and has sent its full snapshot |
-| `typha_evpn_view_incomplete` | | 1 while Typha's view of the external routes may miss routes |
-| `typha_evpn_edge_node_routes` | `node` | External MAC addresses and flood lists that Typha holds from each edge node |
-| `typha_evpn_edge_streams_refused_total` | `reason` | Route streams from edge nodes that Typha refused |
-| `typha_evpn_edge_objects_dropped_total` | `reason` | Objects from edge node streams that Typha dropped |
-| `typha_evpn_segments_edge_nodes_disagree` | | Segments where, for over a minute, some edge nodes with a session up have outside VXLAN endpoints and others have none |
-
-### kube-controllers
-
-| Metric | Labels | Description |
-|---|---|---|
-| `calico_evpn_bgppeer_warnings` | `reason` | EVPN BGP peers with a `False` condition, by reason |
-| `calico_evpn_routers` | | EVPNRouter resources |
-| `calico_evpn_segments_four_octet_cluster_asn` | | EVPN segments whose default route target is skipped because the cluster AS number has four octets |
+- [Felix metrics](component-resources/node/felix/prometheus.mdx#overlay-segment-and-bgp-evpn-metrics)
+- [Typha metrics](component-resources/typha/prometheus.mdx)
+- [kube-controllers metrics](component-resources/kube-controllers/prometheus.mdx)
 
 ## Lifecycle
 
