@@ -20,6 +20,8 @@ Start with "This affects you if", say what changed, then give the steps in the o
 Use a Breaking change admonition only when the upgrade breaks something unless the reader acts.
 */}
 
+{/* CHECK: People who upgrade from 3.22 also cross the 3.23 changes. The 3.23 release notes have upgrade notes for 3.23.0 and for some patch releases, such as 3.23.3 (emSign root certificates removed, LoadBalancer IP pool namespace selectors, nested selector depth). Decide whether to carry those forward here or link to them. A link to the 3.23 release notes must change from /latest/ to /3.23/ when 3.24 becomes the latest version. */}
+
 {/* 3.24 EP1 */}
 
 ## Calico Ingress Gateway proxies move namespace
@@ -37,10 +39,23 @@ Existing proxies move out of the `tigera-gateway` namespace, so anything pinned 
 That includes network policy, monitoring, RBAC, and external DNS.
 Merged gateways (`mergeGateways: true`) are no longer supported, so each gateway gets its own load balancer.
 
+{/* CHECK: From reading the operator code only, not tested on a cluster. Confirm that the proxy pods still run a privileged init container, whether that depends on L7 log collection being on, and that nothing labels the Gateway namespaces for Pod Security. */}
+The proxy pods include a privileged init container.
+The `tigera-gateway` namespace allowed privileged pods, but a Gateway's own namespace might not.
+If a Gateway's namespace enforces the `baseline` or `restricted` Pod Security level, or an admission policy blocks privileged containers there, the proxy pods cannot start.
+
 1. **Before you upgrade**, if you run a global default deny policy, create a network policy in each Gateway's namespace that allows the proxy pods, so they can start as soon as they move.
    For the policy, see [Create an ingress gateway](../../../networking/ingress-gateway/create-ingress-gateway.mdx).
-2. Upgrade $[prodname].
-3. Re-point network policy, monitoring, RBAC, and external DNS from `tigera-gateway` to each Gateway's namespace.
+2. **Before you upgrade**, check the Pod Security level of each namespace that has a Gateway:
+
+   ```bash
+   kubectl get namespaces -L pod-security.kubernetes.io/enforce
+   ```
+
+   If a Gateway's namespace enforces `baseline` or `restricted`, allow privileged pods in it, or move the Gateway to a namespace that does.
+   If you use an admission policy tool such as Kyverno or Gatekeeper, allow the proxy pods in the same way.
+3. Upgrade $[prodname].
+4. Re-point network policy, monitoring, RBAC, and external DNS from `tigera-gateway` to each Gateway's namespace.
    If you used merged gateways, plan for one load balancer, DNS record, and certificate per gateway.
 
 {/* 3.24 EP3 · tigera/operator#4910, calico-private#12538 */}
@@ -164,6 +179,8 @@ See [Remove Calico from a non-cluster host or VM](../../bare-metal/about.mdx#rem
    After the agent applies policy, the last line reads `Boot protection: removed`.
 
 {/* 3.24 EP3 · tigera/calico-private#14114 · applies only to upgrades from 3.24 EP1 or EP2 */}
+
+{/* CHECK: This note applies only to upgrades from an early preview release. Decide whether to keep it, and remove it before 3.24.1 at the latest. */}
 
 ## Operator metrics need `https`
 
@@ -295,6 +312,210 @@ The built-in alert that $[prodname] installs does not use the label, so it keeps
 2. Update each match to the new format.
    While nodes are upgrading, some report the old format and some the new one, so use a regular expression that accepts both until the upgrade is done.
 3. Upgrade $[prodname].
+
+{/* 3.24 EP3 · calico-private#15320 */}
+
+{/* CHECK: This comes from a security fix. Clear the public wording with security before this merges. Also confirm whether the downloadable sample role min-ui-user-rbac.yaml needs the new pod and host endpoint rules. */}
+
+## Custom web console roles need more permissions
+
+This affects you if you give web console users your own roles instead of the built-in `tigera-ui-user` or `tigera-network-admin` roles.
+
+The web console checks more permissions before it shows traffic and endpoint data.
+A custom role that worked before the upgrade can lose the traffic charts or the endpoint views.
+The built-in roles already have these permissions.
+
+1. **Before you upgrade**, find the custom roles that grant access to the web console's service proxy:
+
+   ```bash
+   kubectl get clusterroles -o yaml | grep -n -B8 'calico-api:8080'
+   ```
+
+2. Add the rules that each role needs:
+   - For traffic charts, `get` and `create` on `services/proxy` with the resource name `calico-node-prometheus:9090`.
+   - For the endpoint views, endpoint search, and node details, cluster-wide `list` on `pods` and on `hostendpoints` in the `projectcalico.org` API group.
+   - For the details of a single endpoint, `create` on `services/proxy` with the resource name `https:calico-api:8080`.
+
+   ```yaml
+   - apiGroups: ['']
+     resources: ['services/proxy']
+     resourceNames: ['calico-node-prometheus:9090', 'https:calico-api:8080']
+     verbs: ['get', 'create']
+   - apiGroups: ['']
+     resources: ['pods']
+     verbs: ['list']
+   - apiGroups: ['projectcalico.org']
+     resources: ['hostendpoints']
+     verbs: ['list']
+   ```
+
+3. Upgrade $[prodname].
+
+{/* 3.24 EP3 · calico-private#13649 */}
+
+{/* CHECK: Confirm the intended scope of these new permissions with the owning team and with security before this merges. */}
+
+## `tigera-network-admin` can manage role bindings
+
+This affects you if you give users or groups the built-in `tigera-network-admin` role.
+
+The role now lets its members create and update ClusterRoleBindings and RoleBindings, bind the web console roles whose names start with `calico-ui-`, and create ConfigMaps in any namespace.
+These permissions support managing team access from the web console, and the role has them whether or not you turn on role management.
+
+1. **Before you upgrade**, list who has the role:
+
+   ```bash
+   kubectl get clusterrolebindings -o wide | grep tigera-network-admin
+   ```
+
+2. If some of them should not manage access, give them a narrower role.
+3. Upgrade $[prodname].
+
+{/* 3.24 EP3 · projectcalico/calico#13470, calico-private#14192 */}
+
+{/* CHECK: Confirm who notices this change, that traffic is not affected, and that clusterRoutingMode: BIRD keeps the 3.23 behavior. */}
+
+## Felix programs IPIP routes by default
+
+This affects you if your IP pools use IPIP encapsulation and your Installation does not set `calicoNetwork.clusterRoutingMode`.
+
+Felix now programs the routes to workloads on other nodes for IPIP IP pools, instead of BIRD.
+BIRD still programs them for IP pools that don't use encapsulation.
+The operator treats an unset `clusterRoutingMode` as `FelixIPIPOnly`.
+Tools or scripts that expect BIRD to program the IPIP routes, for example ones that filter routes by protocol, may not find them.
+
+1. **Before you upgrade**, check whether your Installation sets the field:
+
+   ```bash
+   kubectl get installation default -o jsonpath='{.spec.calicoNetwork.clusterRoutingMode}'
+   ```
+
+2. If nothing in your cluster depends on BIRD programming the IPIP routes, you don't need to do anything.
+   Otherwise, set the field to `BIRD`:
+
+   ```bash
+   kubectl patch installation default --type merge -p '{"spec":{"calicoNetwork":{"clusterRoutingMode":"BIRD"}}}'
+   ```
+
+   BIRD programming of IPIP routes is deprecated and planned for removal in a future release.
+3. Upgrade $[prodname].
+
+{/* 3.24 EP3 · tigera/operator#5255, calico-private#13523 */}
+
+{/* CHECK: Confirm what the operator does to an existing IP pool when its CIDR in the Installation changes to canonical form. If it replaces the pool, step 2 needs a safer procedure. Also confirm whether the operator writing its chosen IP pools into the Installation spec shows up as drift in GitOps tools. */}
+
+## Installation IP pools need canonical CIDRs
+
+This affects you if your Installation resource lists IP pools under `spec.calicoNetwork.ipPools`.
+
+Each IP pool CIDR in the Installation must now be in canonical form, with no host bits set, and each CIDR can appear only once.
+For example, `10.48.0.0/16` is valid and `10.48.0.1/16` is not.
+After the upgrade, a change to the Installation that breaks these rules is rejected.
+
+1. **Before you upgrade**, list the IP pool CIDRs in your Installation:
+
+   ```bash
+   kubectl get installation default -o jsonpath='{range .spec.calicoNetwork.ipPools[*]}{.cidr}{"\n"}{end}'
+   ```
+
+2. If a CIDR has host bits set or appears more than once, fix it in the source you install from, such as your Helm values or manifest.
+3. Upgrade $[prodname].
+
+{/* 3.24 EP2 · calico-private 112c31dd37 */}
+
+{/* CHECK: Confirm whether the operator owns the KubeControllersConfiguration default object. If it does, users never set this field and the note can go. */}
+
+## A kube-controllers setting is renamed
+
+This affects you if you set `spec.controllers.policyMigration.enabled` in the KubeControllersConfiguration resource.
+
+The field is now `spec.controllers.migration.policyNameMigrator`.
+The old field is dropped without an error, so the policy name migrator runs again with its default setting, `Enabled`.
+
+1. **Before you upgrade**, check whether you set the old field:
+
+   ```bash
+   kubectl get kubecontrollersconfiguration default -o jsonpath='{.spec.controllers.policyMigration}'
+   ```
+
+2. Upgrade $[prodname].
+3. If you had set the old field to `Disabled`, set the new one:
+
+   ```bash
+   kubectl patch kubecontrollersconfiguration default --type merge -p '{"spec":{"controllers":{"migration":{"policyNameMigrator":"Disabled"}}}}'
+   ```
+
+{/* 3.24 EP3 · tigera/manager#3282, tigera/manager#3268, tigera/manager#3271, tigera/manager#3277 */}
+
+{/* CHECK: Confirm with the web console team that removing the workload WAF page was intended. If it was, the Web application firewall page still describes console steps that no longer exist. */}
+
+## Some web console pages move or are removed
+
+This affects you if you manage workload WAF from the web console, or keep bookmarks or links to web console pages.
+
+- The **Threat Defense > Web Application Firewall** page for workloads, and its **Rulesets** tab, are removed.
+  WAF for workloads still works.
+  Turn it on with the ApplicationLayer resource and service annotations instead.
+  See [Web application firewall](../../../threat/web-application-firewall.mdx).
+- Policy pages moved from paths that start with `/policies` to paths that start with `/policyboard`.
+- The Flow Visualizer is removed, and the **Flow Logs** page replaces it.
+
+Bookmarks and links to the old pages show a "not found" page.
+
+1. After you upgrade, open these pages from the menu and update your bookmarks and links.
+
+{/* 3.23.5 · calico-private#15262; 3.24 EP3 · calico-private#15241 · applies only to upgrades from 3.22 */}
+
+{/* CHECK: Confirm what 3.22 did with an invalid namespace annotation: did traffic leave the cluster without a gateway? That decides how strongly to word this note. */}
+
+## Invalid egress gateway annotations block egress traffic
+
+:::warning[Breaking change]
+
+A pod with an invalid egress gateway annotation loses its egress gateway traffic after the upgrade.
+
+:::
+
+This affects you only if you upgrade from 3.22 and set egress gateway annotations on pods or namespaces.
+
+An invalid `egress.projectcalico.org/selector` or `egress.projectcalico.org/namespaceSelector` annotation now selects no egress gateway, so the pod's egress gateway traffic is blocked.
+In 3.22, an invalid annotation was ignored, and a pod with an invalid annotation used its namespace's annotation instead.
+
+1. **Before you upgrade**, list the egress gateway annotations on pods and namespaces:
+
+   ```bash
+   kubectl get pods -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,SELECTOR:.metadata.annotations.egress\.projectcalico\.org/selector,NAMESPACE_SELECTOR:.metadata.annotations.egress\.projectcalico\.org/namespaceSelector'
+   kubectl get namespaces -o custom-columns='NAME:.metadata.name,SELECTOR:.metadata.annotations.egress\.projectcalico\.org/selector,NAMESPACE_SELECTOR:.metadata.annotations.egress\.projectcalico\.org/namespaceSelector'
+   ```
+
+2. Fix any selector that is not valid $[prodname] selector syntax.
+   calico-node logs a message that starts with `Invalid selector expression` for each one it finds.
+3. Upgrade $[prodname].
+
+{/* 3.23.3 · calico-private#14670; 3.24 EP3 · calico-private#14124 · applies only to upgrades from 3.22 */}
+
+{/* CHECK: Confirm whether Envoy Gateway 1.9 works with Gateway API CRDs older than v1.6.1 that users installed themselves. Also, the compatibility page lists platforms below Kubernetes 1.33 for 3.24, which Envoy Gateway 1.9 needs. */}
+
+## Envoy Gateway 1.9 rejects two fields
+
+This affects you only if you upgrade from 3.22 and use Calico Ingress Gateway.
+
+Calico Ingress Gateway now bundles Envoy Gateway 1.9, which needs Kubernetes 1.33 or later, and the Gateway API CRDs v1.6.1.
+In 3.22, it bundled Envoy Gateway 1.8.
+The new CRDs reject `sessionPersistence.idleTimeout` in an HTTPRoute and an empty `clientIPDetection` in a ClientTrafficPolicy.
+
+1. **Before you upgrade**, find these fields:
+
+   ```bash
+   kubectl get httproutes -A -o yaml | grep -n idleTimeout
+   kubectl get clienttrafficpolicies -A -o yaml | grep -n -A2 clientIPDetection
+   ```
+
+2. Remove them.
+3. If you install the Gateway API CRDs yourself, upgrade them to v1.6.1.
+4. Upgrade $[prodname].
+
+For the other changes in Envoy Gateway 1.9, see the [Envoy Gateway v1.9 release notes](https://gateway.envoyproxy.io/news/releases/notes/v1.9.0/).
 
 {/* 3.24 */}
 
