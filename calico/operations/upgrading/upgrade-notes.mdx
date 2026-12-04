@@ -273,12 +273,17 @@ Pod events show:
 plugin type="calico" failed (add): connection is unauthorized: pods "<pod>" is forbidden: ValidatingAdmissionPolicy 'protect-cni-annotations.projectcalico.org' with binding 'protect-cni-annotations.projectcalico.org' denied request: Only identities allowed to write cniannotations.projectcalico.org, or to delete this policy, may set, change or remove these pod annotations: cni.projectcalico.org/podIP, cni.projectcalico.org/podIPs, cni.projectcalico.org/containerID
 ```
 
+3.34 also installs two related admission policies that an earlier release leaves behind in the same way:
+the `protect-aws-vpc-annotations.projectcalico.org` ValidatingAdmissionPolicy, which protects the AWS VPC CNI's pod IP annotation,
+and, where the cluster serves the MutatingAdmissionPolicy API, the `strip-cni-annotations.projectcalico.org` MutatingAdmissionPolicy, which removes these annotations from new pods.
+Remove them along with `protect-cni-annotations.projectcalico.org`.
+
 ### Downgrade from 3.34
 
 Fix both issues while nothing can undo the fix, then downgrade.
 These steps also recover a downgrade that is already stuck on either issue.
 
-1. If you use the operator, stop it, so that it does not re-create the CRD version or the policy that the next steps change:
+1. If you use the operator, stop it, so that it does not re-create the CRD version or the admission policies that the next steps change:
 
    ```bash
    kubectl scale deployment tigera-operator -n tigera-operator --replicas=0
@@ -304,10 +309,19 @@ These steps also recover a downgrade that is already stuck on either issue.
    kubectl patch crd clusternetworkpolicies.policy.networking.k8s.io --subresource=status --type=merge -p '{"status":{"storedVersions":["v1alpha2"]}}'
    ```
 
-4. Delete the `protect-cni-annotations.projectcalico.org` policy and its binding:
+4. Delete the admission policies that 3.34 installs, and their bindings.
+   The AWS VPC policy is absent on some clusters, which `--ignore-not-found` tolerates:
 
    ```bash
-   kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy protect-cni-annotations.projectcalico.org
+   kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy --ignore-not-found \
+     protect-cni-annotations.projectcalico.org protect-aws-vpc-annotations.projectcalico.org
+   ```
+
+   If your cluster serves the MutatingAdmissionPolicy API, which Kubernetes 1.36 and later enable by default, also delete the mutating policy:
+
+   ```bash
+   kubectl delete mutatingadmissionpolicybinding,mutatingadmissionpolicy --ignore-not-found \
+     strip-cni-annotations.projectcalico.org
    ```
 
 5. Downgrade $[prodname] with the method you installed it with, such as the earlier release's manifests or Helm chart.
