@@ -7,7 +7,7 @@ content_type: unclassified
 
 Review this page before you upgrade.
 It lists the changes that alter behavior you might depend on, and says who each one affects and what to do about it.
-A note applies to every upgrade to $[prodname] 3.24 unless it says otherwise.
+Each note starts with the releases it affects when you upgrade from them to $[prodname] 3.24, where 3.23.x means any 3.23 release.
 Do the **Before you upgrade** steps in every note that affects you, then upgrade once.
 
 The cluster commands on this page use `kubectl`.
@@ -16,11 +16,13 @@ On OpenShift, use `oc` instead.
 {/*
 Add one ## section for each change that needs action before, during, or after an upgrade.
 Above each section, add a comment that names the release and the source PR, for example: 3.24 EP3 · tigera/operator#4910
-Start with "This affects you if", say what changed, then give the steps in the order the reader does them.
+Start with "This affects you if you upgrade from", followed by the releases that don't have the change yet, such as 3.22.x, 3.23.x, or 3.23.4 or earlier, then say who else it affects.
+When a patch release backports a change, narrow the range, and say in the source comment which patch release has it.
+Then say what changed, and give the steps in the order the reader does them.
 Use a Breaking change admonition only when the upgrade breaks something unless the reader acts.
 */}
 
-{/* CHECK: People who upgrade from 3.22 also cross the 3.23 changes. The 3.23 release notes have upgrade notes for 3.23.0 and for some patch releases, such as 3.23.3 (emSign root certificates removed, LoadBalancer IP pool namespace selectors, nested selector depth). Decide whether to carry those forward here or link to them. A link to the 3.23 release notes must change from /latest/ to /3.23/ when 3.24 becomes the latest version. */}
+{/* CHECK: People who upgrade from 3.22.x, or from an early 3.23 patch release, also cross changes that the 3.23 release notes cover. The 3.23 release notes have upgrade notes for 3.23.0 and for some patch releases, such as 3.23.3, which affects upgrades from 3.23.2 or earlier (emSign root certificates removed, LoadBalancer IP pool namespace selectors, nested selector depth). Decide whether to carry those forward here or link to them. A link to the 3.23 release notes must change from /latest/ to /3.23/ when 3.24 becomes the latest version. */}
 
 {/* 3.24 EP1 */}
 
@@ -32,7 +34,7 @@ Gateway proxies move namespace on upgrade, and merged gateways are no longer sup
 
 :::
 
-This affects you if you use Calico Ingress Gateway.
+This affects you if you upgrade from 3.22.x or 3.23.x and use Calico Ingress Gateway.
 
 Each gateway's proxy now runs in the same namespace as its Gateway, and the controller moves to `calico-system`.
 Existing proxies move out of the `tigera-gateway` namespace, so anything pinned to `tigera-gateway` stops matching them.
@@ -67,7 +69,7 @@ Fluentd log filters stop working on upgrade, and the log collector's resources, 
 
 :::
 
-This affects you if your cluster has a LogCollector resource.
+This affects you if you upgrade from 3.22.x or 3.23.x and your cluster has a LogCollector resource.
 
 The log collector changes from Fluentd to Fluent Bit.
 The `tigera-fluentd` namespace is removed, and the log collector now runs in `calico-system`.
@@ -110,7 +112,7 @@ On RHEL nodes with an old `calico-selinux` package, the log collector crash-loop
 
 :::
 
-This affects you if you installed the `calico-selinux` policy package on RHEL nodes.
+This affects you if you upgrade from 3.22.x or 3.23.x and installed the `calico-selinux` policy package on RHEL nodes.
 To check whether a node has the package, run `rpm -q calico-selinux`.
 
 With versions of the package older than 1.1, SELinux stops the log collector from mapping its files under `/var/log/calico`, and the `calico-fluent-bit` pods crash-loop after the upgrade.
@@ -137,7 +139,7 @@ The `/usr/bin/calico-noncluster-host-init` and `/usr/bin/calico-node` programs a
 
 :::
 
-This affects you if you upgrade the `calico-node` package on existing non-cluster hosts or VMs.
+This affects you if you upgrade the `calico-node` package from 3.22.x or 3.23.x on existing non-cluster hosts or VMs.
 Hosts on RHEL 8 cannot take this release, because host packages for RHEL 8 are no longer published.
 
 The new package turns on [boot-time network protection](../../bare-metal/boot-protection.mdx) on every host where `calico-node.service` is enabled.
@@ -189,7 +191,7 @@ The operator stops updating Prometheus, Alertmanager, and the built-in alerts if
 
 :::
 
-This affects you only if you upgrade from a 3.24 early preview release and set `METRICS_SCHEME` on the `tigera-operator` deployment to a value other than `https`.
+This affects you only if you upgrade from 3.24 EP1 or EP2 and set `METRICS_SCHEME` on the `tigera-operator` deployment to a value other than `https`.
 The manifests set `METRICS_SCHEME` to `https`, so this happens only if your own configuration sets it again, for example `tigeraOperator.env` in your Helm values or a patch you apply after the upgrade.
 
 Operator metrics now support only `https`.
@@ -212,7 +214,7 @@ For more information, see [Operator metrics](../../../operations/monitor/metrics
 
 ## The Tigera Operator tolerates fewer taints
 
-This affects you if your nodes carry custom taints, such as taints for dedicated or infrastructure nodes, and the Tigera Operator runs on those nodes.
+This affects you if you upgrade from 3.22.x or 3.23.x and the Tigera Operator runs on nodes with custom taints, such as taints for dedicated or infrastructure nodes.
 
 The operator no longer tolerates every taint, only these:
 
@@ -246,7 +248,7 @@ If you install with Helm and your values file already sets `tolerations`, your s
 
 ## Helm values split the operator image path differently
 
-This affects you if you install with Helm and your values file sets `tigeraOperator.registry` but not `tigeraOperator.image`, for example to pull the operator from a private registry.
+This affects you if you upgrade from 3.22.x or 3.23.x with Helm and your values file sets `tigeraOperator.registry` but not `tigeraOperator.image`, for example to pull the operator from a private registry.
 
 The chart builds the operator image path from these two values, and their defaults have changed:
 
@@ -264,7 +266,7 @@ If you set only the registry, the chart now pulls `<your registry>/operator` ins
 
 ## Limits on policy rules, selectors, and network sets
 
-This affects you if you generate $[prodname] network policy or network sets programmatically, or have policies with very large rule lists, address lists, or selectors.
+This affects you if you upgrade from 3.22.x or 3.23.x and generate $[prodname] network policy or network sets programmatically, or have policies with very large rule lists, address lists, or selectors.
 
 Policy, network set, and BGP peer resources now declare size limits in their CRD schemas, which the Kubernetes API server enforces on every write:
 
@@ -289,7 +291,7 @@ Only creating a resource over a limit, or changing the field that exceeds one, f
 
 ## Denied packet metrics add the rule direction
 
-This affects you if your Prometheus queries, recording rules, alerts, or dashboards match the `policy` label of the `calico_denied_packets` or `calico_denied_bytes` metrics.
+This affects you if you upgrade from 3.22.x or 3.23.x and your Prometheus queries, recording rules, alerts, or dashboards match the `policy` label of the `calico_denied_packets` or `calico_denied_bytes` metrics.
 
 The `policy` label now includes the direction of the rule that denied the traffic, `I` for ingress or `E` for egress, just before the rule index:
 
@@ -298,7 +300,7 @@ The `policy` label now includes the direction of the rule that denied the traffi
 ```
 
 For example, `default|NetworkPolicy|prod/web|0|deny` becomes `default|NetworkPolicy|prod/web|I|0|deny`.
-If you upgrade from 3.22, the label also gains the policy kind, which 3.23 added.
+If you upgrade from 3.22.x, the label also gains the policy kind, which 3.23 added.
 Queries that match the old value stop matching without any error, but the built-in alert that $[prodname] installs doesn't use the label, so it keeps working.
 
 1. **Before you upgrade**, find the queries, rules, alerts, and dashboards that match the `policy` label of these metrics.
@@ -312,7 +314,7 @@ Queries that match the old value stop matching without any error, but the built-
 
 ## Custom web console roles need more permissions
 
-This affects you if you give web console users your own roles instead of the built-in `tigera-ui-user` or `tigera-network-admin` roles.
+This affects you if you upgrade from 3.22.x or 3.23.x and give web console users your own roles instead of the built-in `tigera-ui-user` or `tigera-network-admin` roles.
 
 The web console now checks more permissions before it shows traffic and endpoint data, so a custom role that worked before the upgrade can lose the traffic charts or the endpoint views.
 The built-in roles already have the new permissions.
@@ -349,7 +351,7 @@ The built-in roles already have the new permissions.
 
 ## `tigera-network-admin` can manage role bindings
 
-This affects you if you give users or groups the built-in `tigera-network-admin` role.
+This affects you if you upgrade from 3.22.x or 3.23.x and give users or groups the built-in `tigera-network-admin` role.
 
 The role now lets its members create and update ClusterRoleBindings and RoleBindings, bind the web console roles whose names start with `calico-ui-`, and create ConfigMaps in any namespace.
 These permissions support managing team access from the web console, and the role has them whether or not you turn on role management.
@@ -369,7 +371,7 @@ These permissions support managing team access from the web console, and the rol
 
 ## Felix programs IPIP routes by default
 
-This affects you if your IP pools use IPIP encapsulation and your Installation does not set `calicoNetwork.clusterRoutingMode`.
+This affects you if you upgrade from 3.22.x or 3.23.x, your IP pools use IPIP encapsulation, and your Installation does not set `calicoNetwork.clusterRoutingMode`.
 
 Because the operator now treats an unset `clusterRoutingMode` as `FelixIPIPOnly`, Felix programs the routes to workloads on other nodes in IPIP IP pools, and BIRD programs them only for IP pools that don't use encapsulation.
 Tools or scripts that expect BIRD to program the IPIP routes, such as ones that filter routes by protocol, might not find them.
@@ -396,7 +398,7 @@ Tools or scripts that expect BIRD to program the IPIP routes, such as ones that 
 
 ## Installation IP pools need canonical CIDRs
 
-This affects you if your Installation resource lists IP pools under `spec.calicoNetwork.ipPools`.
+This affects you if you upgrade from 3.22.x or 3.23.x and your Installation resource lists IP pools under `spec.calicoNetwork.ipPools`.
 
 Each IP pool CIDR in the Installation must now be in canonical form with no host bits set, such as `10.48.0.0/16` rather than `10.48.0.1/16`, and each CIDR can appear only once.
 After the upgrade, any change to the Installation that breaks these rules is rejected.
@@ -416,7 +418,7 @@ After the upgrade, any change to the Installation that breaks these rules is rej
 
 ## A kube-controllers setting is renamed
 
-This affects you if you set `spec.controllers.policyMigration.enabled` in the KubeControllersConfiguration resource.
+This affects you if you upgrade from 3.23.x and set `spec.controllers.policyMigration.enabled` in the KubeControllersConfiguration resource.
 
 The field is now `spec.controllers.migration.policyNameMigrator`, and the old field is dropped without an error, so the policy name migrator runs again with its default setting, `Enabled`.
 
@@ -439,7 +441,7 @@ The field is now `spec.controllers.migration.policyNameMigrator`, and the old fi
 
 ## Some web console pages move or are removed
 
-This affects you if you manage workload WAF from the web console, or keep bookmarks or links to web console pages.
+This affects you if you upgrade from 3.22.x or 3.23.x and manage workload WAF from the web console, or keep bookmarks or links to web console pages.
 
 - The **Threat Defense > Web Application Firewall** page for workloads and its **Rulesets** tab are removed.
   WAF for workloads still works, and you turn it on with the ApplicationLayer resource and service annotations instead.
@@ -449,9 +451,9 @@ This affects you if you manage workload WAF from the web console, or keep bookma
 
 Bookmarks and links to the old pages show a "not found" page, so after you upgrade, open these pages from the menu and update your bookmarks and links.
 
-{/* 3.23.5 · calico-private#15262; 3.24 EP3 · calico-private#15241 · applies only to upgrades from 3.22 */}
+{/* 3.23.5 · calico-private#15262; 3.24 EP3 · calico-private#15241 · affects upgrades from 3.22.x and from 3.23.4 or earlier */}
 
-{/* CHECK: Confirm what 3.22 did with an invalid namespace annotation: did traffic leave the cluster without a gateway? That decides how strongly to word this note. */}
+{/* CHECK: Confirm what releases before 3.23.5 did with an invalid namespace annotation: did traffic leave the cluster without a gateway? That decides how strongly to word this note. */}
 
 ## Invalid egress gateway annotations block egress traffic
 
@@ -461,10 +463,10 @@ A pod with an invalid egress gateway annotation loses its egress gateway traffic
 
 :::
 
-This affects you only if you upgrade from 3.22 and set egress gateway annotations on pods or namespaces.
+This affects you if you upgrade from 3.22.x, or from 3.23.4 or earlier, and set egress gateway annotations on pods or namespaces.
 
 An invalid `egress.projectcalico.org/selector` or `egress.projectcalico.org/namespaceSelector` annotation now selects no egress gateway, so the pod's egress gateway traffic is blocked.
-In 3.22, an invalid pod annotation was ignored, and the pod used its namespace's annotation instead.
+Before 3.23.5, an invalid pod annotation was ignored, and the pod used its namespace's annotation instead.
 
 1. **Before you upgrade**, list the egress gateway annotations on pods and namespaces:
 
@@ -477,15 +479,15 @@ In 3.22, an invalid pod annotation was ignored, and the pod used its namespace's
    To find them, look for calico-node log messages that start with `Invalid selector expression`.
 3. Upgrade $[prodname].
 
-{/* 3.23.3 · calico-private#14670; 3.24 EP3 · calico-private#14124 · applies only to upgrades from 3.22 */}
+{/* 3.23.3 · calico-private#14670; 3.24 EP3 · calico-private#14124 · affects upgrades from 3.22.x and from 3.23.2 or earlier */}
 
 {/* CHECK: Confirm whether Envoy Gateway 1.9 works with Gateway API CRDs older than v1.6.1 that users installed themselves. Also, the compatibility page lists platforms below Kubernetes 1.33 for 3.24, which Envoy Gateway 1.9 needs. */}
 
 ## Envoy Gateway 1.9 rejects two fields
 
-This affects you only if you upgrade from 3.22 and use Calico Ingress Gateway.
+This affects you if you upgrade from 3.22.x, or from 3.23.2 or earlier, and use Calico Ingress Gateway.
 
-Calico Ingress Gateway now bundles Envoy Gateway 1.9 and version 1.6.1 of the Gateway API CRDs, in place of the Envoy Gateway 1.8 that 3.22 bundled, and Envoy Gateway 1.9 needs Kubernetes 1.33 or later.
+Calico Ingress Gateway now bundles Envoy Gateway 1.9 and version 1.6.1 of the Gateway API CRDs, in place of Envoy Gateway 1.8, and Envoy Gateway 1.9 needs Kubernetes 1.33 or later.
 The new CRDs reject `sessionPersistence.idleTimeout` in an HTTPRoute and an empty `clientIPDetection` in a ClientTrafficPolicy.
 
 1. **Before you upgrade**, find these fields and remove them:
@@ -504,7 +506,7 @@ For the other changes in Envoy Gateway 1.9, see the [Envoy Gateway v1.9 release 
 
 ## Compliance is removed
 
-This affects you if your cluster has a Compliance resource.
+This affects you if you upgrade from 3.22.x or 3.23.x and your cluster has a Compliance resource.
 
 The Compliance feature is removed in $[prodname] 3.24.
 Upgrading does not remove the compliance deployments, service accounts, and RBAC.
@@ -529,7 +531,7 @@ Kubernetes garbage collects them when you delete the Compliance resource that ow
 
 {/* TODO: Remove this section when 3.26 is cut. 3.23 is the last release with the license agent, and 3.25 is the last release that 3.23 can upgrade to directly. */}
 
-This affects you if you installed the license agent.
+This affects you if you upgrade from 3.22.x or 3.23.x and installed the license agent.
 
 The license agent is removed in $[prodname] 3.24.
 Upgrading does not remove it, and it no longer receives updates or security fixes.
@@ -561,8 +563,8 @@ When you upgrade from 3.22, every calico-node pod restarts at the same time, and
 
 :::
 
-This affects you if you are upgrading from 3.22.
-If you are upgrading from 3.23, skip this note.
+This affects you if you upgrade from 3.22.x.
+If you upgrade from 3.23.x, skip this note.
 
 From 3.23, Typha accepts connections only from calico-node 3.23 and later.
 A calico-node that has not been upgraded yet cannot get policy or routing updates from an upgraded Typha.
