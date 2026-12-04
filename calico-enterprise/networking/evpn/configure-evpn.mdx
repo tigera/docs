@@ -47,7 +47,8 @@ If the segment only needs to connect workloads inside the cluster, see [Use the 
 ## Limitations
 
 - IPv4 only.
-- Only ARP and unknown unicast traffic is flooded. DHCP from outside the cluster and multicast protocols such as VRRP don't work on the segment.
+- Only ARP and unknown unicast traffic is flooded.
+  DHCP from outside the cluster and multicast protocols such as VRRP don't work on the segment.
 - Traffic sent over the segment reaches other subnets only through a gateway on your fabric.
 
 For the full list, see [BGP EVPN support and limitations](../../reference/evpn-support.mdx).
@@ -79,7 +80,7 @@ Edge nodes run the $[prodname] BGP speaker, which peers with your routers.
 Use at least two edge nodes, so that the fabric keeps the cluster's routes while one of them restarts.
 
 Do these steps one edge node at a time, at a quiet time.
-If BGP is enabled, labelling a node restarts all BIRD protocols on that node.
+If BGP is enabled, labeling a node restarts all BIRD protocols on that node.
 Its BGP sessions flap, and the node's own routes are gone for about 2 seconds.
 This doesn't happen when the cluster's `bindMode` in BGPConfiguration is already `NodeIP`.
 
@@ -91,7 +92,8 @@ This doesn't happen when the cluster's `bindMode` in BGPConfiguration is already
 
    If the address is on the node's subnet, Felix adds it to the node's interface.
    If you already put the address on the node, Felix leaves it as it is.
-   If BGP is not enabled, skip this step. The BGP speaker uses the node IP.
+   If BGP is not enabled, skip this step.
+   The BGP speaker uses the node IP.
 
 2. Label the node as an edge node:
 
@@ -106,7 +108,8 @@ This doesn't happen when the cluster's `bindMode` in BGPConfiguration is already
    ```
 
    The status is `True`, with the reason `Added` or `AlreadyLocal`.
-   If it is `False`, the reason says why. See [Troubleshoot BGP EVPN](troubleshoot.mdx#the-bgp-speaker-ip-is-not-ready).
+   If it is `False`, the reason says why.
+   See [Troubleshoot BGP EVPN](troubleshoot.mdx#the-bgp-speaker-ip-is-not-ready).
 
 4. Check that the BGP speaker pod runs on the node:
 
@@ -174,7 +177,7 @@ The BGP speaker on each selected edge node opens a session to it.
    ```
 
    An EVPN peer needs an IPv4 `peerIP` and an `asNumber`.
-   A peer with only the `L2VPNEVPN` family doesn't accept the fields that only BIRD uses, such as `peerSelector`, `sourceAddress` or `filters`.
+   A peer with only the `L2VPNEVPN` family doesn't accept the fields that only BIRD uses, such as `peerSelector`, `sourceAddress`, or `filters`.
    For the full rules, see [BGP peer](../../reference/resources/bgppeer.mdx).
 
 3. Check the peer's conditions:
@@ -245,8 +248,10 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
 
    - `vni` is the segment's VXLAN network identifier, unique in the cluster and on your fabric.
      You can't use 1, 13242816, or the `vxlanVNI` of the default FelixConfiguration (4096 when unset).
-   - `mtu` is the MTU of the segment's frames. Hosts outside the cluster on the segment must use the same value.
-     Set it before the first workloads start. If you leave it out, it is the host MTU minus 50, at most 1500.
+   - `mtu` is the MTU of the segment's frames.
+     Hosts outside the cluster on the segment must use the same value.
+     Set it before the first workloads start.
+     If you leave it out, it is the host MTU minus 50, at most 1500.
    - `evpn: {}` turns EVPN on with the default route distinguisher and route target.
      To set your own, see [BGP EVPN support and limitations](../../reference/evpn-support.mdx#overlay-segment-fields-for-evpn).
    - To reach other subnets through a gateway on your fabric, add `routes` to the subnet.
@@ -258,7 +263,8 @@ The first overlay segment in the cluster restarts Felix once on every node, afte
    kubectl get l2segment vm-net
    ```
 
-   `ACCEPTED` is `True`. If it is `False`, see [Troubleshoot BGP EVPN](troubleshoot.mdx#the-segment-is-not-accepted).
+   `ACCEPTED` is `True`.
+   If it is `False`, see [Troubleshoot BGP EVPN](troubleshoot.mdx#the-segment-is-not-accepted).
 
 ## Set the multi-interface mode
 
@@ -313,12 +319,13 @@ The workload keeps its primary interface on the pod network, so it keeps cluster
        }'
    ```
 
-   `l2Segment` names the segment. $[prodname] IPAM assigns the address from the segment's IP pool.
+   `l2Segment` names the segment.
+   $[prodname] IPAM assigns the address from the segment's IP pool.
    Declare `cniVersion` as `1.0.0` or lower.
 
 2. Attach a VM.
    Add an interface with a fixed MAC address and a network that names the attachment definition, beside the pod network.
-   Add a label for policy, and the `nodeSelector` from earlier:
+   Add the `nodeSelector` from earlier:
 
    ```yaml
    apiVersion: kubevirt.io/v1
@@ -329,8 +336,6 @@ The workload keeps its primary interface on the pod network, so it keeps cluster
      runStrategy: Always
      template:
        metadata:
-         labels:
-           segment: vm-net
          annotations:
            kubevirt.io/allow-pod-bridge-network-live-migration: "true"
        spec:
@@ -382,7 +387,7 @@ $[prodname] network policy applies to workloads on the segment as to any pod.
 It covers traffic from other workloads and from hosts outside the cluster.
 Traffic from a host outside the cluster keeps the host's own IP address, so match it with `nets` or a network set.
 
-1. Allow only HTTPS from the hosts outside the cluster, here `10.100.0.0/25`, to the VMs labelled `segment: vm-net`:
+1. Allow only HTTPS from the hosts outside the cluster, here `10.100.0.0/25`, to the workloads' interfaces on the segment:
 
    ```bash
    kubectl apply -f - <<EOF
@@ -392,7 +397,7 @@ Traffic from a host outside the cluster keeps the host's own IP address, so matc
      name: vm-net-allow-https
      namespace: default
    spec:
-     selector: segment == 'vm-net'
+     selector: projectcalico.org/network-attachment == 'vm-net'
      types: [Ingress]
      ingress:
      - action: Allow
@@ -404,7 +409,10 @@ Traffic from a host outside the cluster keeps the host's own IP address, so matc
    EOF
    ```
 
-   Because the policy selects the VMs, all other traffic to them is denied, as for any workload.
+   Each interface of a workload has its own workload endpoint.
+   The `projectcalico.org/network-attachment` label names the attachment definition.
+   So the policy selects only the segment interfaces, not the pod network interfaces.
+   Because the policy selects them, all other traffic to those interfaces is denied, as for any workload.
 
 ## Verify
 
@@ -427,7 +435,7 @@ Traffic from a host outside the cluster keeps the host's own IP address, so matc
 ## Use the segment only inside the cluster
 
 An overlay segment without EVPN connects workloads inside the cluster only.
-You need no edge nodes, BGP peers or routers, and BGP doesn't have to be enabled.
+You need no edge nodes, BGP peers, or routers, and BGP doesn't have to be enabled.
 The nodes only need to reach each other on UDP port 4789.
 
 1. Follow [Choose the nodes for the segment's workloads](#choose-the-nodes-for-the-segments-workloads).
@@ -453,7 +461,8 @@ The nodes only need to reach each other on UDP port 4789.
   Its routes are withdrawn, and the segment keeps working inside the cluster.
 - **Remove an edge node:** remove its label, then its speaker IP annotation, one node at a time.
   Removing the annotation moves BIRD back to every address, with the same flap of its sessions.
-  Felix removes a speaker IP that it added. Remove an address that you added yourself.
+  Felix removes a speaker IP that it added.
+  Remove an address that you added yourself.
 - **Before a downgrade to a version without EVPN:**
   1. Remove the workloads on overlay segments, then delete the overlay segments.
   2. Delete the EVPN BGP peers.
