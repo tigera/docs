@@ -1,0 +1,72 @@
+---
+description: Reference for the EVPNRouter resource in Calico Enterprise that records a router named by EVPN BGP peers, and the number that BGP EVPN uses for it.
+content_type: reference
+lifecycle_status: tech-preview
+lifecycle_feature: BGP EVPN
+---
+
+{/*
+  User story
+  As a cluster operator, I want the field-level definition of the EVPNRouter resource, so that I can read the router numbers that BGP EVPN uses.
+*/}
+
+# EVPN router
+
+An EVPN router resource (EVPNRouter) represents one router outside the cluster that an EVPN BGP peer names.
+$[prodname] BGP EVPN uses its number to say which router sent each external route.
+EVPNRouter is a cluster-scoped resource.
+kube-controllers creates and manages these resources, one for each `peerIP` of a BGP peer with the `L2VPNEVPN` family.
+You don't create or change them.
+For how BGP EVPN works, see [About BGP EVPN](../../networking/evpn/about-evpn.mdx).
+
+For `kubectl` commands, you can use the aliases `evpnrouter.projectcalico.org`, `evpnrouters.projectcalico.org`, `evpnrouter.p`, and `evpnrouters.p`.
+
+## Sample YAML
+
+This sample is an EVPN router that kube-controllers created for a BGP peer with `peerIP: 10.1.0.1`.
+
+```yaml
+apiVersion: projectcalico.org/v3
+kind: EVPNRouter
+metadata:
+  name: router-4dc2bea7fc
+spec:
+  peerIP: 10.1.0.1
+status:
+  number: 3
+```
+
+## Definition
+
+### Metadata
+
+| Field | Description | Accepted Values | Schema | Default |
+| ----- | ----------- | --------------- | ------ | ------- |
+| `name` | The name of this EVPN router. kube-controllers builds it from a hash of `peerIP`, such as `router-4dc2bea7fc`. | Lowercase alphanumeric characters, `-`, or `.`. Must start and end with an alphanumeric character. Up to 253 characters. | string | |
+
+### Spec
+
+| Field | Description | Accepted Values | Schema | Default |
+| ----- | ----------- | --------------- | ------ | ------- |
+| `peerIP` | The router's IPv4 address, without a port. It can't change after the resource is created. Required. | An IPv4 address | string | |
+
+### Status
+
+kube-controllers writes the status.
+
+| Field | Description | Accepted Values | Schema | Default |
+| ----- | ----------- | --------------- | ------ | ------- |
+| `number` | The number that names this router in the external routes that the BGP speakers send to Typha. Empty until kube-controllers allocates it. | `0` to `65535` | integer | |
+
+## Router numbers
+
+A router keeps its number while any EVPN BGP peer names its `peerIP`.
+When no EVPN BGP peer names it any more, kube-controllers deletes the resource after `staleRouteTimeout` in BGPConfiguration, 1 hour by default.
+When an edge node gets EVPN routes from a router that has no number yet, it raises an `EVPNRouterWithoutNumber` Event on its node, and uses the router's routes once kube-controllers numbers it.
+Only kube-controllers may write EVPNRouter resources.
+
+## Additional resources
+
+- [About BGP EVPN](../../networking/evpn/about-evpn.mdx)
+- [BGP EVPN support and limitations](../evpn-support.mdx)
+- [BGP peer](bgppeer.mdx)
