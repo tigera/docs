@@ -310,7 +310,7 @@ Queries that match the old value stop matching without any error, but the built-
 
 {/* 3.24 EP3 · calico-private#15320 */}
 
-{/* CHECK: This comes from a security fix. Clear the public wording with security before this merges. Also confirm whether the downloadable sample role min-ui-user-rbac.yaml needs the new pod and host endpoint rules. */}
+{/* CHECK: This comes from a security fix. Clear the public wording with security before this merges. Also, tigera/docs#3191 adds https:calico-api:8080 to the sample roles min-ui-user-rbac.yaml and read-all-crud-default-rbac.yaml, but not cluster-wide list on pods and hostendpoints. Confirm whether custom roles need those list rules. If they do, the samples need them too. If not, remove them from step 2. */}
 
 ## Custom web console roles need more permissions
 
@@ -319,11 +319,13 @@ This affects you if you upgrade from 3.22.x or 3.23.x and give web console users
 The web console now checks more permissions before it shows traffic and endpoint data, so a custom role that worked before the upgrade can lose the traffic charts or the endpoint views.
 The built-in roles already have the new permissions.
 
-1. **Before you upgrade**, find the custom roles that grant access to the web console's service proxy:
+1. **Before you upgrade**, find the custom roles that grant access to the web console's service proxy, which older roles name `https:tigera-api:8080` and newer ones `https:calico-api:8080`:
 
    ```bash
-   kubectl get clusterroles -o yaml | grep -n -B8 'calico-api:8080'
+   kubectl get clusterroles -o custom-columns='NAME:.metadata.name,PROXY:.rules[*].resourceNames' | grep -E '(calico|tigera)-api:8080'
    ```
+
+   You can skip the built-in `tigera-ui-user` and `tigera-network-admin` roles.
 
 2. Add the rules that each role needs:
    - For traffic charts, `get` and `create` on `services/proxy` with the resource name `calico-node-prometheus:9090`.
