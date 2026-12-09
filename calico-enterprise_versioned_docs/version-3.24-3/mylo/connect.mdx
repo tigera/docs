@@ -1,0 +1,144 @@
+---
+description: Install the Mylo client on your workstation, add it to VS Code with GitHub Copilot or to Claude Code, and sign in to ask questions about your Calico Enterprise cluster.
+content_type: how-to
+sidebar_label: Connect your AI assistant
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+{/*
+  User story
+  As an engineer, I want to add Mylo to my AI assistant and sign in, so that I can ask questions about my cluster.
+
+  Page plan: DOCS-3135.
+*/}
+
+# Connect your AI assistant to $[myloname]
+
+Install the $[myloname] client on your workstation, add it to your AI assistant, and sign in.
+You can then ask your assistant questions about your $[prodname] cluster.
+
+## Before you begin
+
+- Your cluster administrator has [installed the $[myloname] server](install.mdx) and given you its URL, such as `https://mylo.example.com/mcp`.
+- You can sign in to $[prodname] Manager with your identity provider account.
+  $[myloname] uses the same account.
+- You use VS Code with GitHub Copilot, or Claude Code.
+- Your workstation runs macOS or Linux.
+
+## Install the client
+
+1. Get the client binary for your workstation from your administrator, or from the `<mylo-release-repo>` GitHub repository.
+   The file name is `$[myloBinary]-$[myloVersion]-<os>-<arch>`, where `<os>-<arch>` is `darwin-arm64`, `darwin-amd64`, `linux-amd64`, or `linux-arm64`.
+
+1. Copy the binary to a stable location and make it executable.
+   For example, on an Apple silicon Mac:
+
+   ```bash
+   mkdir -p ~/.config/mylo/bin
+   cp $[myloBinary]-$[myloVersion]-darwin-arm64 ~/.config/mylo/bin/mylo
+   chmod 755 ~/.config/mylo/bin/mylo
+   ~/.config/mylo/bin/mylo -version
+   ```
+
+## Add $[myloname] to your assistant
+
+<Tabs groupId="ai-assistant">
+<TabItem label="VS Code with GitHub Copilot" value="vscode">
+
+1. Open your user MCP configuration.
+   In VS Code, run the **MCP: Open User Configuration** command.
+
+1. Add a `mylo` server:
+
+   ```json
+   {
+     "servers": {
+       "mylo": {
+         "type": "stdio",
+         "command": "/Users/<you>/.config/mylo/bin/mylo",
+         "args": ["-compat", "tools-only"]
+       }
+     }
+   }
+   ```
+
+   Copilot supports MCP tools only, so `-compat tools-only` is required.
+   With this flag, $[myloname] also offers its skills and prompts as tools.
+
+1. Restart VS Code.
+
+1. Open Copilot Chat in Agent mode and check that `mylo` is in the list of tools.
+
+</TabItem>
+<TabItem label="Claude Code" value="claude-code">
+
+1. Add $[myloname] for all your projects:
+
+   ```bash
+   claude mcp add --scope user mylo -- ~/.config/mylo/bin/mylo
+   ```
+
+   Claude Code supports MCP prompts and resources, so no `-compat` flag is needed.
+
+1. Start a new Claude Code session.
+
+1. Check that $[myloname] is connected:
+
+   ```bash
+   claude mcp list
+   ```
+
+</TabItem>
+</Tabs>
+
+## Sign in
+
+1. Ask your assistant to connect, using the URL from your administrator:
+
+   ```
+   Use Mylo and connect to https://mylo.example.com/mcp, then check my cluster health.
+   ```
+
+1. Your assistant shows a sign-in link in its reply.
+   Open the link in your browser.
+   If it isn't clickable, copy it into your browser.
+
+1. Sign in with your identity provider account.
+   Your browser then returns to a short-lived address on your own workstation, `127.0.0.1`, where the client receives the sign-in code.
+
+1. Tell your assistant that you've signed in.
+   $[myloname] reconnects, and your assistant answers with data from the cluster.
+
+:::warning
+
+Sign in only from links that your own $[myloname] client opens, and never share a code that the sign-in page shows you.
+
+:::
+
+## Ask a question
+
+Ask your assistant questions in plain English. For example:
+
+- Why can't pod `frontend` reach service `payments` in namespace `shop`?
+- Which network policies apply to pod `web-1`, and in what order?
+- Show the top denied flows in the last 30 minutes.
+- What happens to my traffic if I add this policy? (Paste the policy YAML.)
+- Which policies haven't matched any traffic in 30 days?
+
+For a free-form question, use the `calico` prompt.
+It sets up the context and picks the right skill for your question.
+
+- In Copilot, ask it to run the `calico` prompt with your question.
+- In Claude Code, run `/mcp__mylo__calico` followed by your question.
+
+## Upgrade the client
+
+1. Replace the binary with the new version, at the same path.
+1. Restart VS Code, or start a new Claude Code session.
+
+## Remove $[myloname] from your assistant
+
+- In VS Code, delete the `mylo` entry from your user MCP configuration.
+- In Claude Code, run `claude mcp remove mylo`.
