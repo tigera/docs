@@ -8,22 +8,24 @@ content_type: how-to
 {/* As a cluster operator, I want to remove a node I no longer need so that $[prodname] releases its IP addresses and the remaining nodes stop trying to reach it. */}
 
 Remove a node when you retire or replace a host, or scale your cluster down.
-On the Kubernetes datastore, you remove the node the normal Kubernetes way, and $[prodname] cleans up after it.
-On the etcd datastore, you might also need to remove the $[prodname] node resource yourself.
+You remove the node the normal Kubernetes way, and $[prodname] releases the node's IP addresses after it.
+Depending on your datastore, you might also need to remove some $[prodname] resources yourself.
 
 ## Before you begin
 
-Find out which datastore your cluster uses.
-
-- If you installed $[prodname] with the operator, you use the Kubernetes datastore.
-- If you installed $[prodname] with manifests, check the `DATASTORE_TYPE` setting of `$[nodecontainer]`:
+- Find out which datastore your cluster uses:
 
   ```bash
-  kubectl get daemonset calico-node -n kube-system \
-    -o jsonpath='{.spec.template.spec.containers[?(@.name=="calico-node")].env[?(@.name=="DATASTORE_TYPE")].value}'
+  kubectl get daemonset --all-namespaces --field-selector metadata.name=calico-node \
+    -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.spec.template.spec.containers[?(@.name=="calico-node")].env[?(@.name=="DATASTORE_TYPE")].value}{"\n"}{end}'
   ```
 
-  The output is `kubernetes` for the Kubernetes datastore or `etcdv3` for the etcd datastore.
+  If the output ends in `kubernetes`, you use the Kubernetes datastore.
+  If it shows only a namespace, with no value after it, you use the etcd datastore.
+  Operator installs always use the Kubernetes datastore.
+
+- Install [`calicoctl`](calicoctl/install.mdx).
+  On the etcd datastore, configure it to connect to etcd.
 
 ## Remove a node on the Kubernetes datastore
 
@@ -43,15 +45,28 @@ In the following commands, replace `<nodeName>` with the name of the Kubernetes 
    kubectl delete node <nodeName>
    ```
 
-The $[prodname] node resource disappears at the same time.
-Within about a minute, the [node controller](../reference/kube-controllers/configuration.mdx) in `calico-kube-controllers` releases the node's IP addresses.
+   The $[prodname] node resource disappears at the same time.
+   Within about a minute, the [node controller](../reference/kube-controllers/configuration.mdx#node-controller) in `calico-kube-controllers` releases the node's IP addresses.
 
-Don't skip the last step.
-If you only stop the host, the node stays in the cluster, and $[prodname] keeps its IP addresses.
+1. Delete any configuration that you created for this node.
+   $[prodname] doesn't remove it for you.
+
+   - Delete the node's Felix and BGP configuration, if they exist:
+
+     ```bash
+     calicoctl delete felixconfiguration node.<nodeName> --skip-not-exists
+     calicoctl delete bgpconfiguration node.<nodeName> --skip-not-exists
+     ```
+
+   - List the BGP peers and host endpoints, and delete any whose `NODE` column shows `<nodeName>`:
+
+     ```bash
+     calicoctl get bgppeers -o wide
+     calicoctl get hostendpoints -o wide
+     ```
 
 ## Remove a node on the etcd datastore
 
-You need [`calicoctl`](calicoctl/install.mdx) configured for your etcd datastore.
 In the following commands, replace `<nodeName>` with the name of the node.
 
 1. Drain the node.
@@ -74,21 +89,25 @@ In the following commands, replace `<nodeName>` with the name of the node.
    calicoctl get node <nodeName>
    ```
 
-   If the node controller runs with a node reference, it has already removed the node resource, and you're done.
-   For more information, see [node controller](../reference/kube-controllers/configuration.mdx#node-controller).
+   With the default manifest, the [node controller](../reference/kube-controllers/configuration.mdx#node-controller) removes the node resource within a few seconds.
+   It also removes the node's IP addresses, BGP peers, host endpoints, and Felix and BGP configuration.
+   If `calicoctl` reports that the node doesn't exist, you're done.
 
 1. If the node resource still exists, delete it.
 
    :::caution
 
-   Deleting a node resource also removes the node's workload endpoints, host endpoints, and IP addresses, and any configuration specific to the node, such as BGP peerings and Felix configuration.
-   Make sure that the host is out of service first.
+   Delete a node resource only after its host is stopped.
+   If `$[nodecontainer]` is still running on the host, the host's pods lose their network at once.
+   They stay disconnected until you re-create them, even though `$[nodecontainer]` re-creates the node resource.
 
    :::
 
    ```bash
    calicoctl delete node <nodeName>
    ```
+
+   This also removes the node's workload endpoints, IP addresses, BGP peers, host endpoints, and Felix and BGP configuration.
 
    To remove several nodes at once, list them in a file and pass it to `calicoctl delete`:
 
@@ -123,16 +142,29 @@ In the following commands, replace `<nodeName>` with the name of the node.
    calicoctl ipam check
    ```
 
-   The report doesn't list any IP addresses for `<nodeName>`.
+   No line in the output names `<nodeName>`, and the last line is `Check complete; found 0 problems.`
    On the Kubernetes datastore, allow about a minute after you delete the node.
 
 ## Troubleshooting
 
-### $[nodecontainer] is not ready: BIRD is not ready: BGP not established
+### calico/node is not ready: BIRD is not ready: BGP not established with \<IP\>
 
-**Cause:** a node for a host that no longer exists is still in the cluster, and the other nodes keep trying to peer with it.
+A `$[nodecontainer]` pod isn't ready, and its readiness probe reports this message.
+
+**Cause:** a host was stopped, but its node is still in the cluster.
+The other nodes keep trying to peer with it.
+A node reports this only when it has no other working BGP peer, so you see it mostly in small clusters.
+In larger clusters, the BGP session to the stale node stays down without any error on the pod.
 
 **Fix:** remove the stale node with the steps for your datastore.
+
+### Calico node '\<name\>' is already using the IPv4 address \<IP\>
+
+A new `$[nodecontainer]` pod restarts over and over, and its log shows this message.
+
+**Cause:** a node that no longer exists still holds the IP address of the new host.
+
+**Fix:** remove the stale node named in the message with the steps for your datastore.
 
 ## Additional resources
 
