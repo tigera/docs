@@ -35,13 +35,16 @@ The stale node still holds the new host's IP address.
 
 In the following commands, replace `<node-name>` with the name of the Kubernetes node.
 
-1. Drain the node.
+1. If the host is still running, drain the node.
 
    ```bash
    kubectl drain <node-name> --ignore-daemonsets
    ```
 
-1. Stop the host so that the kubelet can't register the node again.
+   If the host is already stopped, skip this step.
+   Draining a stopped host doesn't finish, because no kubelet confirms that its pods have stopped.
+
+1. If the host is still running, stop it so that the kubelet can't register the node again.
 
 1. Delete the node.
 
@@ -60,12 +63,15 @@ In the following commands, replace `<node-name>` with the name of the Kubernetes
    calicoctl delete bgpconfiguration node.<node-name> --skip-not-exists
    ```
 
-1. List the BGP peers and host endpoints, and find any whose `NODE` column shows `<node-name>`.
+1. List the BGP peers and host endpoints, and find any whose `NODE` column is exactly `<node-name>`.
 
    ```bash
    calicoctl get bgppeers -o wide
    calicoctl get hostendpoints -o wide
    ```
+
+   If a BGP peer's `NODE` column shows `(global)` or a selector, the peer applies to other nodes too.
+   Leave it in place.
 
 1. If you found any, delete them.
 
@@ -83,13 +89,16 @@ In the following commands, replace `<node-name>` with the name of the Kubernetes
 
 In the following commands, replace `<node-name>` with the name of the node.
 
-1. Drain the node.
+1. If the host is still running, drain the node.
 
    ```bash
    kubectl drain <node-name> --ignore-daemonsets
    ```
 
-1. Stop the host so that `$[nodecontainer]` can't create the node resource again.
+   If the host is already stopped, skip this step.
+   Draining a stopped host doesn't finish, because no kubelet confirms that its pods have stopped.
+
+1. If the host is still running, stop it so that `$[nodecontainer]` can't create the node resource again.
 
 1. Delete the Kubernetes node.
 
@@ -103,7 +112,7 @@ In the following commands, replace `<node-name>` with the name of the node.
    calicoctl get node <node-name>
    ```
 
-   If you installed with the `calico-etcd.yaml` manifest, the [node controller](../reference/kube-controllers/configuration.mdx#node-controller) removes the node resource within a few seconds.
+   If you installed with the `calico-etcd.yaml` manifest, the [node controller](../reference/kube-controllers/configuration.mdx#node-controller) removes the node resource within about 10 seconds.
    It also removes the node's IP addresses, BGP peers, host endpoints, and Felix and BGP configuration.
    If calicoctl reports that the node doesn't exist, you're done.
 
@@ -167,7 +176,7 @@ A `$[nodecontainer]` pod isn't ready, and its readiness probe reports this messa
 
 **Cause:** The host is stopped, but its node is still in the cluster, so the other nodes keep trying to peer with it.
 You can see this between stopping the host and deleting the node.
-A node reports this only when it has no other working BGP peer, so you see it mostly in small clusters.
+A node that still has another working BGP peer usually stays ready, so you see this mostly in small clusters.
 In larger clusters, the BGP session to the stale node stays down without any error on the pod.
 
 **Fix:** Finish removing the node with the steps for your datastore: [Kubernetes datastore](#remove-a-node-on-the-kubernetes-datastore) or [etcd datastore](#remove-a-node-on-the-etcd-datastore).
