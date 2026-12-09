@@ -1,76 +1,142 @@
 ---
-description: Manually remove a node from a cluster that is installed with Calico.
-content_type: unclassified
+description: Remove or decommission a node in a Calico Open Source cluster so that Calico releases the node's IP addresses and removes it from the BGP mesh.
+content_type: how-to
 ---
 
-# Decommission a node
+# Remove a node from your cluster
 
-## About decommissioning nodes
+{/* As a cluster operator, I want to remove a node I no longer need so that $[prodname] releases its IP addresses and the remaining nodes stop trying to reach it. */}
 
-If you are running the [node controller](../reference/kube-controllers/configuration.mdx)
-or using the Kubernetes API datastore in policy-only mode, you do not need to manually decommission nodes.
+Remove a node when you retire or replace a host, or scale your cluster down.
+You remove the node with kubectl, as for any Kubernetes node, and $[prodname] then releases the node's IP addresses.
+Depending on your datastore, you might also need to remove some $[prodname] resources yourself.
 
-In other configurations, you may need to manually decommission a node for one
-of the following reasons.
+If a new `$[nodecontainer]` pod restarts over and over with `Calico node '<node-name>' is already using the IPv4 address <ip-address>`, check the node named in the message.
+If its host is gone, remove that node, because it still holds the address that the new host uses.
 
-- You are decommissioning a host running `$[nodecontainer]` or removing it from your
-  cluster.
-- You are renaming a node.
-- You are receiving an error about an IP address already in use.
-- Readiness checks are failing due to unreachable peers that are no longer in the
-  cluster.
-- Hosts are regularly added and removed from your cluster.
+## Before you begin
 
-## Purpose of this page
+- Find out which datastore your cluster uses, because the steps differ.
+  If you installed $[prodname] with the Tigera Operator, you use the Kubernetes datastore.
+  Otherwise, check the `DATASTORE_TYPE` setting of the `calico-node` DaemonSet.
 
-Provide guidance on how to remove a host that is part of a $[prodname] cluster
-and clean up the associated [node resource reference](../reference/resources/node.mdx)
-information.
+  ```bash
+  kubectl get daemonset --all-namespaces --field-selector metadata.name=calico-node \
+      -o jsonpath='{range .items[*]}{.metadata.namespace}{"\t"}{.spec.template.spec.containers[?(@.name=="calico-node")].env[?(@.name=="DATASTORE_TYPE")].value}{"\n"}{end}'
+  ```
 
-## Prerequisites
+  If the output ends in `kubernetes`, you use the Kubernetes datastore.
+  If it shows only a namespace, with no value after it, you use the etcd datastore.
 
-- Prior to removing any Node resource from the datastore the `$[nodecontainer]`
-  container should be stopped on the corresponding host and it should be
-  ensured that it will not be restarted.
-- You must have [calicoctl configured](calicoctl/install.mdx) and operational to run
-  the commands listed here.
+- Install [calicoctl](calicoctl/install.mdx).
+  On the etcd datastore, [configure calicoctl to connect to etcd](calicoctl/configure/etcd.mdx).
 
-## Removing a node resource
+## Remove a node on the Kubernetes datastore
 
-Removing a Node resource will also remove the Workload Endpoint, Host
-Endpoint, and IP Address resources and any other sub configuration items
-associated with that Node.
+In the following commands, replace `<node-name>` with the name of the Kubernetes node.
 
-:::note
+1. If the host is still running, drain the node.
 
-- Deleting a Node resource may be service impacting if the host is still in
-  service. Ensure that the host is no longer in service before deleting the
-  Node resource.
-- Any configuration specific to the node will be removed. This would be
-  configuration like node BGP peerings or custom Felix configs.
+   ```bash
+   kubectl drain <node-name> --ignore-daemonsets
+   ```
 
-:::
+   Don't drain a stopped host.
+   The drain doesn't finish, because no kubelet confirms that its pods have stopped.
 
-## Removing a single node resource
+1. If the host is still running, stop it so that the kubelet can't register the node again.
 
-See the example below for how to remove a node with the calicoctl command.
+1. Delete the node.
 
-See [Removing a Node resource](#removing-a-node-resource) above.
+   ```bash
+   kubectl delete node <node-name>
+   ```
 
-```bash
-calicoctl delete node <nodeName>
-```
+   The $[prodname] node resource disappears at the same time.
+   Within about a minute, the [node controller](../reference/kube-controllers/configuration.mdx#node-controller) in `calico-kube-controllers` releases the node's IP addresses.
 
-## Removing multiple node resources
+1. Delete the node's Felix and BGP configuration.
+   $[prodname] doesn't remove it for you.
+   If the node has none, the commands still succeed.
 
-To remove several Nodes, a file can be created with several Node resources and
-then be passed to the `calicoctl delete` command with the `-f` flag.
-Below is an example of how to create a file of Nodes and delete them.
+   ```bash
+   calicoctl delete felixconfiguration node.<node-name> --skip-not-exists
+   calicoctl delete bgpconfiguration node.<node-name> --skip-not-exists
+   ```
 
-1. Create a file with the [Node resources](../reference/resources/node.mdx) that need
-   to be removed. For example:
+1. List the BGP peers and host endpoints, and find any whose `NODE` column is exactly `<node-name>`.
 
-   ```yaml
+   ```bash
+   calicoctl get bgppeers -o wide
+   calicoctl get hostendpoints -o wide
+   ```
+
+   If a BGP peer's `NODE` column shows `(global)` or a selector, the peer can apply to other nodes too.
+   Leave it in place.
+
+1. If you found any, delete them.
+
+   ```bash
+   calicoctl delete bgppeer <bgp-peer-name>
+   calicoctl delete hostendpoint <host-endpoint-name>
+   ```
+
+   Replace the following:
+
+   - `<bgp-peer-name>`: the name of a BGP peer that the previous step listed for the node.
+   - `<host-endpoint-name>`: the name of a host endpoint that the previous step listed for the node.
+
+## Remove a node on the etcd datastore
+
+In the following commands, replace `<node-name>` with the name of the node.
+
+1. If the host is still running, drain the node.
+
+   ```bash
+   kubectl drain <node-name> --ignore-daemonsets
+   ```
+
+   Don't drain a stopped host.
+   The drain doesn't finish, because no kubelet confirms that its pods have stopped.
+
+1. If the host is still running, stop it so that `$[nodecontainer]` can't create the node resource again.
+
+1. Delete the Kubernetes node.
+
+   ```bash
+   kubectl delete node <node-name>
+   ```
+
+1. Check whether the $[prodname] node resource still exists.
+
+   ```bash
+   calicoctl get node <node-name>
+   ```
+
+   If calicoctl reports that the node doesn't exist, skip the next step.
+   If you installed with the `calico-etcd.yaml` manifest, the [node controller](../reference/kube-controllers/configuration.mdx#node-controller) removes the node resource within about 10 seconds.
+   It also removes the node's IP addresses, BGP peers, host endpoints, and Felix and BGP configuration.
+
+1. If the node resource still exists, delete it.
+
+   :::caution
+
+   Delete a node resource only after its host is stopped.
+   If `$[nodecontainer]` is still running on the host, the host's pods lose their network immediately.
+   They stay disconnected until you re-create them, even though `$[nodecontainer]` re-creates the node resource.
+
+   :::
+
+   ```bash
+   calicoctl delete node <node-name>
+   ```
+
+   This also removes the node's workload endpoints, IP addresses, BGP peers, host endpoints, and Felix and BGP configuration.
+
+   To remove several nodes at once, list them in a file and pass it to `calicoctl delete`.
+   Replace `node-02` and `node-03` with the names of your nodes.
+
+   ```yaml title="nodes_to_delete.yaml"
    - apiVersion: projectcalico.org/v3
      kind: Node
      metadata:
@@ -81,14 +147,43 @@ Below is an example of how to create a file of Nodes and delete them.
        name: node-03
    ```
 
-2. To delete the nodes listed in the file pass it like below.
-
-   :::caution
-
-   See [Removing a Node resource](#removing-a-node-resource) above.
-
-   :::
-
    ```bash
    calicoctl delete -f nodes_to_delete.yaml
    ```
+
+## Verify
+
+1. Check that the node is gone.
+
+   ```bash
+   calicoctl get nodes
+   ```
+
+   The output doesn't list `<node-name>`.
+
+1. Check that no IP addresses still belong to the node.
+   On the Kubernetes datastore, wait about a minute after you delete the node before you run this check.
+
+   ```bash
+   calicoctl ipam check
+   ```
+
+   No line in the output names `<node-name>`, and the last line is `Check complete; found 0 problems.`
+
+## Troubleshooting
+
+### `calico/node is not ready: BIRD is not ready: BGP not established with <ip-address>`
+
+A `$[nodecontainer]` pod isn't ready, and its readiness probe reports this message.
+
+**Cause:** The host is stopped, but its node is still in the cluster, so the other nodes keep trying to peer with it.
+You can see this between stopping the host and deleting the node.
+A node that still has another working BGP peer usually stays ready, so you see this mostly in small clusters.
+In larger clusters, the BGP session to the stale node stays down without any error on the pod.
+
+**Fix:** Finish removing the node with the steps for your datastore: [Kubernetes datastore](#remove-a-node-on-the-kubernetes-datastore) or [etcd datastore](#remove-a-node-on-the-etcd-datastore).
+
+## Additional resources
+
+- [Node resource](../reference/resources/node.mdx)
+- [Node controller](../reference/kube-controllers/configuration.mdx#node-controller)
