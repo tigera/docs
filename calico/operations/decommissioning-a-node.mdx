@@ -11,8 +11,8 @@ Remove a node when you retire or replace a host, or scale your cluster down.
 You remove the node with kubectl, as for any Kubernetes node, and $[prodname] then releases the node's IP addresses.
 Depending on your datastore, you might also need to remove some $[prodname] resources yourself.
 
-Also remove a stale node when a new `$[nodecontainer]` pod restarts over and over with `Calico node '<name>' is already using the IPv4 address <IP>`.
-The stale node still holds the new host's IP address.
+If a new `$[nodecontainer]` pod restarts over and over with `Calico node '<node-name>' is already using the IPv4 address <ip-address>`, remove the node named in the message.
+That node is left over from a host that's gone, and it still holds the new host's IP address.
 
 ## Before you begin
 
@@ -41,8 +41,8 @@ In the following commands, replace `<node-name>` with the name of the Kubernetes
    kubectl drain <node-name> --ignore-daemonsets
    ```
 
-   If the host is already stopped, skip this step.
-   Draining a stopped host doesn't finish, because no kubelet confirms that its pods have stopped.
+   Don't drain a stopped host.
+   The drain doesn't finish, because no kubelet confirms that its pods have stopped.
 
 1. If the host is still running, stop it so that the kubelet can't register the node again.
 
@@ -55,8 +55,9 @@ In the following commands, replace `<node-name>` with the name of the Kubernetes
    The $[prodname] node resource disappears at the same time.
    Within about a minute, the [node controller](../reference/kube-controllers/configuration.mdx#node-controller) in `calico-kube-controllers` releases the node's IP addresses.
 
-1. Delete the node's Felix and BGP configuration, if you created any.
+1. Delete the node's Felix and BGP configuration.
    $[prodname] doesn't remove it for you.
+   If the node has none, the commands still succeed.
 
    ```bash
    calicoctl delete felixconfiguration node.<node-name> --skip-not-exists
@@ -70,7 +71,7 @@ In the following commands, replace `<node-name>` with the name of the Kubernetes
    calicoctl get hostendpoints -o wide
    ```
 
-   If a BGP peer's `NODE` column shows `(global)` or a selector, the peer applies to other nodes too.
+   If a BGP peer's `NODE` column shows `(global)` or a selector, the peer can apply to other nodes too.
    Leave it in place.
 
 1. If you found any, delete them.
@@ -95,8 +96,8 @@ In the following commands, replace `<node-name>` with the name of the node.
    kubectl drain <node-name> --ignore-daemonsets
    ```
 
-   If the host is already stopped, skip this step.
-   Draining a stopped host doesn't finish, because no kubelet confirms that its pods have stopped.
+   Don't drain a stopped host.
+   The drain doesn't finish, because no kubelet confirms that its pods have stopped.
 
 1. If the host is still running, stop it so that `$[nodecontainer]` can't create the node resource again.
 
@@ -112,9 +113,9 @@ In the following commands, replace `<node-name>` with the name of the node.
    calicoctl get node <node-name>
    ```
 
+   If calicoctl reports that the node doesn't exist, skip the next step.
    If you installed with the `calico-etcd.yaml` manifest, the [node controller](../reference/kube-controllers/configuration.mdx#node-controller) removes the node resource within about 10 seconds.
    It also removes the node's IP addresses, BGP peers, host endpoints, and Felix and BGP configuration.
-   If calicoctl reports that the node doesn't exist, you're done.
 
 1. If the node resource still exists, delete it.
 
@@ -133,6 +134,7 @@ In the following commands, replace `<node-name>` with the name of the node.
    This also removes the node's workload endpoints, IP addresses, BGP peers, host endpoints, and Felix and BGP configuration.
 
    To remove several nodes at once, list them in a file and pass it to `calicoctl delete`.
+   Replace `node-02` and `node-03` with the names of your nodes.
 
    ```yaml title="nodes_to_delete.yaml"
    - apiVersion: projectcalico.org/v3
