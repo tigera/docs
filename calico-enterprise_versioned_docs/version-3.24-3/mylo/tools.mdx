@@ -1,0 +1,100 @@
+---
+description: Reference for the Mylo tools, skills, and prompts that your AI assistant uses to diagnose and explain your Calico Enterprise cluster.
+content_type: reference
+sidebar_label: Tools and skills
+---
+
+{/*
+  User story
+  As an engineer, I want to know what Mylo can check, so that I know what to ask it.
+
+  Page plan: DOCS-3135.
+*/}
+
+# $[myloname] tools and skills
+
+$[myloname] gives your AI assistant tools, which return data from your cluster, and skills, which are guided workflows that tell the assistant how to investigate.
+Your assistant picks the tools and skills to use, so you don't call them by name.
+This page lists them so that you know what $[myloname] can check.
+
+The tools are read-only.
+Each tool runs with your own permissions. See [$[myloname] permissions](permissions.mdx).
+
+## Tools
+
+### Look at the cluster
+
+| Tool | What it does |
+| --- | --- |
+| `get_resource`, `list_resources` | Gets or lists any Kubernetes or $[prodname] resource by kind, such as `ippools`, `daemonsets`, `Tier`, or `TigeraStatus`. Filters by label, field, or condition, such as `Ready!=True`. |
+| `get_cluster_health` | Reports health for each area: components (pod readiness and operator status), BGP, IPAM, and overlay. |
+| `get_node_health` | Reports what one node has programmed: BGP sessions, tunnel devices (VXLAN, IP-in-IP, WireGuard), eBPF programs, and kprobes. |
+| `pod_logs` | Gets pod logs, filtered by regular expression, level, time, or previous container. |
+| `isolate_service_backends` | Lists a service's backends with their readiness, their node, and the reason a backend isn't ready. |
+
+### Trace the data plane
+
+| Tool | What it does |
+| --- | --- |
+| `nf_trace_packet` | Walks a packet through a node's iptables or nftables rules to an accept or drop verdict. |
+| `nf_find_rules`, `nf_lookup_set` | Searches a node's rules by IP address, port, mark, or action, and reads ipsets and nftables sets, such as those for network sets and DNS policy. |
+| `resolve_route` | Shows the kernel's routing decision on a node. |
+
+### Understand and clean up policy
+
+| Tool | What it does |
+| --- | --- |
+| `explain_policy` | Shows any kind of policy (Calico, Kubernetes, admin, or staged) as structured selectors, rules, and warnings. |
+| `get_policy_chain` | Lists the policies that apply to a pod across tiers, in order, with the default action for each direction. |
+| `find_orphaned_policies`, `find_duplicate_policies` | Finds policies that select nothing and policies that repeat each other. Skips $[prodname]'s own system tiers unless you ask to include them. |
+| `policy_activity` | Shows when each policy or rule last matched traffic. |
+| `preview_policy_change` | Replays recently observed traffic with a proposed policy applied or deleted, and reports which connections would become newly allowed or denied. |
+
+### Observe traffic
+
+| Tool | What it does |
+| --- | --- |
+| `query_flow_logs` | Queries flow logs by namespace, endpoint, action, and time, with enforced, staged, and transit verdicts. Ranks flows by bytes or connections. On a management cluster, it can read the flow logs of managed clusters. |
+
+### Docs and context
+
+| Tool | What it does |
+| --- | --- |
+| `knowledge_search` | Searches the $[prodname] documentation and returns links to matching pages. |
+| `set_context`, `get_context` | Sets or shows the cluster that $[myloname] works on: a server URL, a kubeconfig file, or an unpacked diagnostics bundle. |
+
+## Skills
+
+Skills tell your assistant how to investigate a problem step by step.
+
+| Skill | Use it to |
+| --- | --- |
+| `network-troubleshooting` | Find out why traffic between two workloads fails. |
+| `incident-response` | Work through a live incident. |
+| `policy-review` | Review the policies that apply to a workload or namespace. |
+| `policy-hygiene` | Find unused, orphaned, and duplicate policies. |
+| `observability` | Explore traffic with flow logs. |
+| `session-report` | Summarize the findings of a session. |
+| `diagnose-cluster-overview` | Check the overall health of the cluster. |
+| `diagnose-calico-node` | Diagnose a failing `calico-node` pod. |
+| `diagnose-bgp-routing` | Diagnose BGP sessions and routes. |
+| `diagnose-ipam` | Diagnose IP address management. |
+| `diagnose-overlay` | Diagnose VXLAN or IP-in-IP overlay networking. |
+| `diagnose-nodelocal-dnscache` | Diagnose NodeLocal DNSCache. |
+| `diagnose-dns-policy-ee` | Diagnose DNS policy. |
+| `diagnose-egress-gateway-ee` | Diagnose egress gateways. |
+| `verify-kprobes-ee` | Check the kprobes that collect flow and process data. |
+| `diagnose-ebpf-vxlan` | Diagnose VXLAN on an eBPF data plane. |
+
+## The `calico` prompt
+
+The `calico` prompt sets up the context and picks the right skill for a free-form question.
+
+- In Copilot, ask it to run the `calico` prompt with your question.
+- In Claude Code, run `/mcp__mylo__calico` followed by your question.
+
+## Diagnostics bundles
+
+$[myloname] can work offline on a $[prodname] diagnostics bundle instead of a live cluster.
+Unpack the bundle, then ask your assistant to set the $[myloname] context to the bundle directory.
+All the tools work on a bundle, including the eBPF tools.
