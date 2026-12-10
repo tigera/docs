@@ -34,6 +34,9 @@ spec:
       cidr: 77.0.0.0/16
       source: RemotePeers
     - action: Reject
+      services:
+        type: ClusterIP
+    - action: Reject
       interface: '*.calico'
   importV4:
     - action: Accept
@@ -85,6 +88,7 @@ spec:
 | `peerType`      | Only apply this rule to routes from/to the specified BGP peer type. If empty, the rule applies to all peers. | `eBGP`, `iBGP` | string |         |
 | `priority`      | Only apply this rule to routes with the given priority (metric). Uses the same units as the `...RoutePriority` fields in FelixConfiguration. | 1-2147483646 | integer |         |
 | `communities`   | Only apply this rule to routes carrying the specified BGP community. | See [BGP Filter Community Match](#bgp-filter-community-match). | object |         |
+| `services`      | Only apply this rule to routes inside a Service IP range of the given type. Export rules only. Cannot be combined with `cidr`, `matchOperator` or `prefixLength`. | See [BGP Filter Service Match](#bgp-filter-service-match). | object |         |
 | `action`        | Action to be taken for this rule           | `Accept` or `Reject`                                                | string |         |
 | `operations`    | Ordered list of route modifications to apply when the rule matches. Only valid when action is `Accept`. Maximum 10 operations. | See [BGP Filter Operation](#bgp-filter-operation). | list |         |
 
@@ -100,6 +104,7 @@ spec:
 | `peerType`      | Only apply this rule to routes from/to the specified BGP peer type. If empty, the rule applies to all peers. | `eBGP`, `iBGP` | string |         |
 | `priority`      | Only apply this rule to routes with the given priority (metric). Uses the same units as the `...RoutePriority` fields in FelixConfiguration. | 1-2147483646 | integer |         |
 | `communities`   | Only apply this rule to routes carrying the specified BGP community. | See [BGP Filter Community Match](#bgp-filter-community-match). | object |         |
+| `services`      | Only apply this rule to routes inside a Service IP range of the given type. Export rules only. Cannot be combined with `cidr`, `matchOperator` or `prefixLength`. | See [BGP Filter Service Match](#bgp-filter-service-match). | object |         |
 | `action`        | Action to be taken for this rule           | `Accept` or `Reject`                                                | string |         |
 | `operations`    | Ordered list of route modifications to apply when the rule matches. Only valid when action is `Accept`. Maximum 10 operations. | See [BGP Filter Operation](#bgp-filter-operation). | list |         |
 
@@ -109,6 +114,16 @@ spec:
 | ------ | --------------------------------------------- | ------------------------------------------------------------------- | ------ | ------- |
 | `min`    | Smallest matched mask size (0 by default)     | Valid integers between 0 and ipv4/6 max (32, 128)                   | int    |         |
 | `max`    | Largest matched mask size (32/128 by default) | Valid integers between 1 and ipv4/6 max (32, 128)                   | int    |         |
+
+### BGP Filter Service Match
+
+A `services` rule matches a route by the Service IP range type it belongs to, instead of by a `cidr` you write out. The ranges come from the default [BGPConfiguration](bgpconfig.mdx): `serviceClusterIPs`, `serviceExternalIPs` or `serviceLoadBalancerIPs`. A route inside any CIDR of that type matches, including the /32 or /128 route advertised for a single Service. A type with no CIDRs configured never matches. When a range is added to or removed from the BGPConfiguration, every filter that names its type follows.
+
+| Field  | Description                                                                                  | Accepted Values                                | Schema |
+| ------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------ |
+| `type` | The Service IP range type to match. Required. A rule in `exportV4` matches the IPv4 CIDRs of the type, a rule in `exportV6` the IPv6 CIDRs. | `ClusterIP`, `ExternalIP`, `LoadBalancerIP` | string |
+
+`services` is allowed on `exportV4` and `exportV6` rules only, and a rule that sets it cannot also set `cidr`, `matchOperator` or `prefixLength`. The API server rejects a filter that breaks any of these rules. For how to use `services` to keep a range from one peer, see [Withhold service IP ranges from specific peers](../../networking/configuring/advertise-service-ips.mdx#withhold-service-ip-ranges-from-specific-peers).
 
 ### BGP Filter Community Match
 
