@@ -127,6 +127,19 @@ The following metrics are applicable only if you have implemented [Cluster mesh]
 | Threshold breach recommendations         | Investigate Typha's logs where remote cluster connectivity events are logged. Ensure the networking between clusters is not experiencing issues. |
 | Priority level                           | Recommended.                                                 |
 
+### Time since last update from a remote cluster
+
+The following metric is applicable only if you have implemented [Cluster mesh](multicluster/federation/overview.mdx).
+
+| Time since last update from a remote cluster |                                                              |
+| -------------------------------------------- | ------------------------------------------------------------ |
+| Metric                                       | <code>max by (remote_cluster_name) (time() - remote_cluster_last_update_timestamp_seconds\{pod=~"calico-typha.*"\})</code> |
+| Explanation                                  | Seconds since Typha last received an update from each remote cluster. A remote cluster connection can report <strong>2 = In Sync</strong> while no updates arrive from that cluster. This metric shows that silence. kube-controllers reports the same metric for its own connection to each remote cluster. |
+| Threshold value recommendation               | Kubernetes updates each node's status at least every five minutes, so Typha normally receives an update from every remote cluster within five minutes, even when nothing else changes there. Alert when the value stays above 10 minutes. Don't alert on the kube-controllers values: kube-controllers receives only Service and Endpoints changes, so its value keeps growing while those don't change in the remote cluster. |
+| Threshold breach symptoms                    | Typha, its clients, and federated services use stale data from that remote cluster. |
+| Threshold breach recommendations             | Check the network path to the remote cluster's API server and the RemoteClusterConfiguration, and investigate Typha's logs. If the remote cluster is reachable, restart Typha and kube-controllers to reconnect to it. |
+| Priority level                               | Recommended.                                                 |
+
 ## Typha client metrics
 
 ### Total connections accepted
