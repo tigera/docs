@@ -140,10 +140,15 @@ spec:
       # Options you don't set use the defaults from the AddonConfigDefinition schema.
       # The following fields are examples.
       installation:
+        registry: <private-registry-name>          # OPTIONAL: base url of the airgapped env container registry.
+        imagePath: <private-registry-image-path>   # OPTIONAL: if nested path is needed in the airgapped registry.
         calicoWindowsDataplane:
           enabled: true
       policyRecommendation:
         enabled: false
+      logStorage:                                  # OPTIONAL: logStorage overrides if needed.
+        svStorageClass: vsan-esa-policy-raid1
+
 ```
 
 ```bash
@@ -353,10 +358,11 @@ This involves two tasks:
 #### Air-gapped prerequisites
 
 - `imgpkg`, `helm`, and `yq` installed locally.
-- Network access to both Tigera's registry and the private registry.
+- Network access to both Tigera's registry and the Airgapped env OCI compliant container registry (also called private registry).
   If no single host can reach both, you can copy the artifacts through a tarball instead.
 - Credentials to push to the private registry.
   `imgpkg` uses your local Docker configuration, or prompts you for credentials.
+- Addon Helm package and Calico Enterprise images copied to the private registry.
 
 #### Copy the add-on to the private registry
 
@@ -433,8 +439,8 @@ In the `yq` command, replace `:$[releaseTitle]` with `@sha256:<digest>`.
 Upload the updated `Package` and `PackageMetadata` resources from `calico-enterprise-svs.yaml` on the vSphere Client **Supervisor Management** page, as described in [Part 1](#part-1-set-up-the-supervisor-service-one-time-cluster-admin-setup).
 When you register the Supervisor Service, set these values in the service YAML configuration:
 
-- `chartRepository`: the Helm chart path from [Step 1](#step-1-copy-the-helm-chart).
-- `registryName`: the name you registered the private registry under on the **Container Registries** page.
+- `chartRepository`: the addon Helm chart private registry location from [Step 1](#step-1-copy-the-helm-chart). This is used to install the addon from the private registry to the Supervisor.
+- `registryName`: the name that the private registry was registered with on the **Container Registries** page. This helps to authenticate to the private registry if authentication is enabled for the registry.
 
 :::caution
 
