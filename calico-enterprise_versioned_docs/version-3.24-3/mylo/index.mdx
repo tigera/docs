@@ -1,0 +1,93 @@
+---
+description: Learn what Mylo, the AI assistant for Calico Enterprise, does, how it connects your AI client to your cluster, and what access it uses.
+content_type: explanation
+sidebar_label: About Mylo
+---
+
+{/*
+  User story
+  As a platform lead, I want to know what Mylo does, how it connects, and what it can touch, so that I can decide whether to install it.
+
+  Page plan: DOCS-3135.
+*/}
+
+# About $[myloname]
+
+$[myloname] is an AI assistant for $[prodname].
+It connects the AI assistant you already use, such as GitHub Copilot in VS Code or Claude Code, to your cluster.
+You ask a question in plain English, and $[myloname] answers with data from the cluster: policies, flow logs, routes, BGP state, IP pools, and pod logs.
+
+This page explains how $[myloname] works, what access it uses, and what it supports on this release.
+
+## Why use $[myloname]
+
+To diagnose a $[prodname] problem, you often have to compare several layers of state: Kubernetes resources, policies and tiers, the rules programmed on each node, routes, BGP sessions, and flow logs.
+An experienced engineer knows which layer to check first.
+A general-purpose AI assistant doesn't.
+With only `kubectl` and a shell, it tends to read too much, skip the data plane, and reach answers the evidence doesn't support.
+
+$[myloname] gives the assistant two things:
+
+- Targeted, read-only tools that return structured data, such as the policies that apply to a pod, the rule that matched a packet, and the verdict on a flow.
+- Guided workflows, called skills, that tell the assistant which tools to use, in what order, and how to weigh what they return.
+
+## How $[myloname] works
+
+$[myloname] uses the [Model Context Protocol (MCP)](https://modelcontextprotocol.io), an open standard that lets an AI assistant call external tools.
+MCP is how $[myloname] is delivered, not something you need to manage.
+
+$[myloname] has two parts:
+
+- **The $[myloname] server** runs in your cluster.
+  A cluster administrator installs it with a Helm chart.
+  The chart runs a small operator, which deploys the server in the `calico-system` namespace.
+- **The $[myloname] client** is a single binary on each user's workstation.
+  The AI assistant starts it, and it forwards each request over HTTPS to the server, through an ingress that you provide.
+
+```
+AI assistant ──stdio──> Mylo client ──HTTPS──> ingress ──> Mylo server in the cluster
+(VS Code, Claude Code)  (workstation)                      (runs each tool as you)
+                             │
+                      browser sign-in ──> Dex ──> your identity provider
+```
+
+Users sign in once in a browser, through the same Dex service and identity provider that $[prodname] Manager uses.
+No kubeconfig file is needed on the workstation.
+
+## What access $[myloname] uses
+
+$[myloname] runs every tool as the signed-in user.
+The server impersonates that user, so each request has the same Kubernetes permissions as the user, and no more.
+If the user can't read something, the tool returns a permission error or a partial result with a warning.
+
+The tools are read-only.
+They read through the Kubernetes and $[prodname] APIs, and through $[prodname]'s log services for flow logs and policy activity.
+Node-level checks, such as BGP sessions, routes, and packet traces, run read-only commands inside the `calico-node` pods, so they need permission to exec into those pods.
+
+## Where your data goes
+
+$[myloname] returns cluster data to your AI assistant, which sends it to the assistant's model provider to produce an answer.
+What the provider does with that data depends on your agreement with that provider.
+Before you use $[myloname] on a production cluster, check that your assistant and provider are approved to handle cluster data such as names, IP addresses, policies, and logs.
+
+To answer product questions, $[myloname] also searches the $[prodname] documentation at `docs.tigera.io`.
+
+## Support on this release
+
+$[myloname] is released separately from $[prodname] and has its own [release notes](release-notes.mdx).
+On this release of $[prodname], the following limits apply:
+
+- Only users with cluster-wide read access can query flow logs through $[myloname].
+- Dex doesn't enforce PKCE or block out-of-band redirects.
+  Users must sign in only from links that their own $[myloname] client opens.
+- You provide the ingress and the TLS certificate for the server.
+  The operator doesn't manage certificates for $[myloname].
+- You install the server on a standalone or management cluster.
+  On a management cluster, $[myloname] can also read the flow logs of managed clusters.
+
+$[myloname] isn't available for Calico Cloud.
+
+## Next steps
+
+- [Install the $[myloname] server](install.mdx)
+- [Connect your AI assistant to $[myloname]](connect.mdx)
