@@ -1,0 +1,304 @@
+---
+description: Check the Sigstore signatures on Calico Enterprise images, Helm charts, and release files, and get the SBOM for each image.
+title: Verify images and files
+content_type: how-to
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+# Verify $[prodname] images and files
+
+{/*
+  As a cluster operator, I want to check that the $[prodname] artifacts I install are the ones Tigera published, so that I don't run images or files that someone else built or changed.
+*/}
+
+$[prodname] container images, Helm charts, Carvel bundles, and release files are signed with [Sigstore](https://www.sigstore.dev/).
+Check the signatures to confirm that what you install is what Tigera published, unchanged.
+You can check a whole release in one step, and save a software bill of materials (SBOM) for each image.
+
+Packages for non-cluster hosts are signed with GPG instead.
+See [Set up your non-cluster host or VM](../getting-started/bare-metal/about.mdx#set-up-your-non-cluster-host-or-vm).
+
+## Before you begin
+
+- The release must be $[prodname] 3.24 or later.
+  Earlier releases aren't signed.
+- Install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or later.
+  The verify script stops with an error if it finds an earlier version.
+- Your machine must reach quay.io and the Sigstore trust root at `tuf-repo-cdn.sigstore.dev` over HTTPS.
+  For a private registry or an air-gapped host, see [Verify a mirrored or air-gapped install](#verify-a-mirrored-or-air-gapped-install).
+- Log in to the registry you check.
+  For quay.io, use the credentials in your $[prodname] pull secret.
+  cosign reads the credentials from your Docker config file.
+- Make an empty directory for the verify script to save SBOMs in.
+  If you have the $[prodnameWindows] archive, put it in that directory under its original file name, so the script can check it.
+  To check Helm charts, download them into the `charts` folder of that directory, for example with `helm pull --destination <path-to-directory>/charts`.
+
+## Signing identity
+
+Every signature names the identity that created it.
+Accept a signature only when its identity and issuer match these values exactly.
+The commands on this page read them from two shell variables, so set them first:
+
+```bash
+IDENTITY=signer@tigera-production-keys.iam.gserviceaccount.com
+ISSUER=https://accounts.google.com
+```
+
+:::caution[Match the identity exactly]
+
+Don't match the identity with a pattern, such as `--certificate-identity-regexp`.
+A pattern can match an identity that Tigera doesn't control.
+
+:::
+
+To confirm these values from a second source, ask Tigera support.
+
+## Verify a whole release
+
+Each release has its own verify script, which lists every artifact in the release.
+The script checks each artifact's signature against the signing identity, each file's hash, and the SBOM of each image.
+
+1. Download the script and its signature bundle:
+
+   ```bash
+   curl -fsSLO $[filesUrl]/verify.sh
+   curl -fsSLO $[filesUrl]/verify.sh.sigstore.json
+   ```
+
+2. Check the script's signature:
+
+   ```bash
+   cosign verify-blob --certificate-identity "$IDENTITY" \
+       --certificate-oidc-issuer "$ISSUER" \
+       --bundle verify.sh.sigstore.json verify.sh
+   ```
+
+   If this command fails, don't run the script.
+   See [The script fails its own check](#the-script-fails-its-own-check).
+
+3. Run the script:
+
+   ```bash
+   bash verify.sh --dir <path-to-directory>
+   ```
+
+   Replace `<path-to-directory>` with the directory from [Before you begin](#before-you-begin).
+
+   The output is similar to the following:
+
+   ```
+   Checking Calico Enterprise $[releaseTitle] against identity signer@tigera-production-keys.iam.gserviceaccount.com, issuer https://accounts.google.com
+
+   RESULT  CATEGORY  NAME                                   SOURCE    SIGNATURE  SBOM
+   PASS    images    quay.io/tigera/cnx-node                -         pass       pass (linux/amd64, linux/arm64)
+   ...
+   PASS    charts    quay.io/tigera/charts/tigera-operator  -         pass       -
+   ...
+   PASS    bundles   quay.io/tigera/calico-enterprise-svs   -         pass       -
+   ...
+   SKIP    files     calico-windows-<version>.zip           -         -          -
+   PASS    files     release-<version>.tgz                  download  pass       -
+   ...
+
+   <passed> passed, <failed> failed, <skipped> skipped
+
+   Skipped:
+
+   files calico-windows-<version>.zip
+    not found in <path-to-directory>
+   ```
+
+   `<passed>`, `<failed>`, and `<skipped>` are the number of artifacts with each result.
+   The release checks out when `<failed>` is 0.
+
+   For files, the SOURCE column shows `dir` when the script read the file from your directory, and `download` when it downloaded the file.
+   To confirm that the script checked your own copy of a file, look for `dir`.
+
+   The SBOM column lists the platforms whose SBOM the script checked.
+   Charts, bundles, and files have no SBOM.
+
+   :::note
+
+   The script skips the $[prodnameWindows] archive when it isn't in the directory.
+
+   :::
+
+### Check part of a release
+
+To check only some artifacts, or files you already downloaded, see the options in `bash verify.sh --help`.
+
+## Verify a mirrored or air-gapped install
+
+If you install from a private registry, the verify script can check the images there.
+It can also check them on a host with no internet access.
+To set up the registry, see [Install from a private registry](../getting-started/install-on-clusters/private-registry/index.mdx).
+
+:::tip[Copy the images with ORAS]
+
+[ORAS](https://oras.land/docs/installation/) keeps the signatures, the SBOMs, and the digest of each image.
+Other tools, such as `docker`, `crane`, and `skopeo`, don't copy signatures or SBOMs, so images copied with them fail the check.
+
+:::
+
+### Copy a release to your private registry
+
+1. On a host with internet access, download the script and follow steps 1 and 2 of [Verify a whole release](#verify-a-whole-release) to check its signature.
+
+2. Copy each image, chart, and bundle to your private registry:
+
+   ```bash
+   bash verify.sh --list --registry <private-registry> --only images,charts,bundles |
+     while IFS=$'\t' read -r _ _ src dst; do oras cp -r "$src" "$dst"; done
+   ```
+
+   Replace `<private-registry>` with the `registry` value of your Installation resource.
+
+   If your Installation resource sets `imagePath` or `imagePrefix`, add `--image-path <image-path>` or `--image-prefix <prefix>` with the same value.
+
+   Each copy comes from the digest that Tigera signed, and keeps its original tag.
+
+If you copy the Carvel bundles with `imgpkg`, as in [Air-gapped package registry](../getting-started/install-on-clusters/vks.mdx#air-gapped-package-registry), check them at quay.io before you copy them:
+
+```bash
+bash verify.sh --only bundles
+```
+
+### Check the copies
+
+<Tabs groupId="registry-type">
+<TabItem label="Mirrored" value="mirrored">
+
+Run the script:
+
+```bash
+bash verify.sh --registry <private-registry> \
+    [--image-path <image-path>] [--image-prefix <prefix>] \
+    --dir <path-to-directory>
+```
+
+</TabItem>
+<TabItem label="Air-gapped" value="air-gapped">
+
+1. On a host with internet access, get the Sigstore trust root, and put it in a directory to bring to the air-gapped host:
+
+   ```bash
+   cosign initialize
+   cp ~/.sigstore/root/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json <transfer-directory>
+   ```
+
+   The trust root changes when Sigstore rotates its keys. Repeat per release.
+
+2. Copy the script and its bundle to the directory:
+
+   ```bash
+   cp verify.sh verify.sh.sigstore.json <transfer-directory>
+   ```
+
+   Also put the release files you use there, each with its `.sigstore.json` bundle.
+   Keep each file at its path on the download site, without the version folder, and put its bundle beside it.
+   For example, `charts/tigera-operator-<version>.tgz` and `charts/tigera-operator-<version>.tgz.sigstore.json`.
+   Then bring the directory to the air-gapped host.
+
+3. On the air-gapped host, go to the directory you brought, and set the [signing identity](#signing-identity):
+
+   ```bash
+   cd <path-to-directory>
+   IDENTITY=signer@tigera-production-keys.iam.gserviceaccount.com
+   ISSUER=https://accounts.google.com
+   ```
+
+4. Check the script's signature against the trust root:
+
+   ```bash
+   cosign verify-blob --trusted-root trusted_root.json \
+       --certificate-identity "$IDENTITY" \
+       --certificate-oidc-issuer "$ISSUER" \
+       --bundle verify.sh.sigstore.json verify.sh
+   ```
+
+5. Run the script:
+
+   ```bash
+   bash verify.sh --registry <private-registry> \
+       [--image-path <image-path>] [--image-prefix <prefix>] \
+       --trusted-root trusted_root.json --dir .
+   ```
+
+</TabItem>
+</Tabs>
+
+Replace `<private-registry>`, `<image-path>`, and `<prefix>` with the `registry`, `imagePath`, and `imagePrefix` values of your Installation resource.
+The options in brackets are optional: use each one only if your Installation resource sets that field.
+If you copied the bundles with `imgpkg`, add `--only images,charts,files`.
+
+The output looks like the output in [Verify a whole release](#verify-a-whole-release), but it lists each image, chart, and bundle by its name in your private registry.
+
+## Get the SBOM for an image
+
+When you run the verify script with `--dir`, it saves the SBOM of each image platform that passes its check.
+To check and save only the image SBOMs, run:
+
+```bash
+bash verify.sh --only images --dir <path-to-directory>
+```
+
+The script saves one SPDX 2.3 file for each image platform, such as `cnx-node_linux-amd64.spdx.json`.
+Each file lists the packages in that image and how they depend on each other, but not the individual files.
+
+## Troubleshooting
+
+Don't install an artifact that fails its check.
+The script lists the reason for each failure under `Failures`.
+If the script or an artifact still fails after you fix the cause, contact Tigera support.
+
+### `--certificate-identity or --certificate-identity-regexp is required`
+
+The cosign command that checks the script's signature stops with this error.
+
+**Cause:** `IDENTITY` isn't set in your shell.
+This happens most often in a new terminal.
+
+**Fix:** Set `IDENTITY` and `ISSUER` as in [Signing identity](#signing-identity), and check the signature again.
+
+### The script fails its own check
+
+The cosign command that checks the script's signature fails with another error, such as `none of the expected identities matched what was in the certificate`.
+
+**Cause:** `IDENTITY` or `ISSUER` has a typo, or the script or its bundle isn't the one Tigera published.
+
+**Fix:**
+
+1. Run `echo "$IDENTITY $ISSUER"`, and compare the output with the [signing identity](#signing-identity).
+   Fix any typo, and check the signature again.
+2. Download the script and its bundle again, and check the signature again.
+3. If it still fails, don't run the script.
+
+### `cosign could not load the Sigstore trust root`
+
+Every check fails with this error.
+
+**Cause:** Your machine can't reach the Sigstore trust root.
+
+**Fix:**
+
+1. Check that your machine can reach `tuf-repo-cdn.sigstore.dev` over HTTPS.
+   On an air-gapped host, pass `--trusted-root`, as in [Check the copies](#check-the-copies).
+2. Run the script again.
+
+### `Registry access denied`
+
+Images, charts, or bundles fail, and the summary names the registry that refused access.
+
+**Cause:** You aren't logged in to that registry, or your credentials don't give access.
+
+**Fix:**
+
+1. Log in to the registry.
+   For quay.io, use the credentials in your $[prodname] pull secret.
+2. Run the script again.
+
+## Additional resources
+
+- [Verify signatures with cosign](https://docs.sigstore.dev/cosign/verifying/verify/)
