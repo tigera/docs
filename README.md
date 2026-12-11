@@ -263,7 +263,7 @@ make calico-enterprise_versioned_docs/version-3.22-2__operator_reference
 `releases.json` for a Calico Enterprise stream is refreshed from `calico-private` with `scripts/update-component-versions.sh`. Requires `go`, `yq`, `jq`, bash 4+, and a `GITHUB_TOKEN` that can read `tigera/calico-private`.
 
 ```bash
-make version/autogen/3.24-2   # one stream
+make version/autogen/3.24-3   # one stream
 make version/updateall        # every stream in calico-enterprise_versioned_docs/
 ```
 

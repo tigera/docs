@@ -36,7 +36,7 @@ YARN_ACTION_SUFFIX=-container
 endif
 
 # Targets that work on one docs tree take PRODUCT, e.g. PRODUCT=calico or
-# PRODUCT=calico-enterprise_versioned_docs/version-3.24-2. List require-product
+# PRODUCT=calico-enterprise_versioned_docs/version-3.24-3. List require-product
 # first among a target's prerequisites so the check runs before any download.
 .PHONY: require-product
 require-product:
@@ -221,7 +221,7 @@ version/autogen: scripts/versions/format-versions
 	$(if $(VERSION),,$(error VERSION is not set or empty, but is required))
 	@./scripts/update-component-versions.sh
 
-# make version/autogen/3.24-2 refreshes calico-enterprise_versioned_docs/version-3.24-2.
+# make version/autogen/3.24-3 refreshes calico-enterprise_versioned_docs/version-3.24-3.
 .PHONY: version/autogen/%
 version/autogen/%:
 	$(info Building $@)

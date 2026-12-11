@@ -177,6 +177,7 @@ module.exports = {
             id: 'operations/upgrading/index'
           },
           items: [
+            'operations/upgrading/upgrade-notes',
             'operations/upgrading/kubernetes-upgrade',
             'operations/upgrading/openshift-upgrade',
             'operations/upgrading/openstack-upgrade',

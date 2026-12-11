@@ -485,7 +485,7 @@ export default async function createAsyncConfig() {
           path: 'calico-enterprise',
           routeBasePath: 'calico-enterprise',
           editCurrentVersion: true,
-          onlyIncludeVersions: [...nextVersion, '3.24-2', '3.23-2', '3.22-2', '3.21-2'],
+          onlyIncludeVersions: [...nextVersion, '3.24-3', '3.23-2', '3.22-2', '3.21-2'],
           lastVersion: '3.23-2',
           versions: {
             current: {
@@ -493,7 +493,7 @@ export default async function createAsyncConfig() {
               path: 'next',
               banner: 'unreleased',
             },
-            '3.24-2': {
+            '3.24-3': {
               label: '3.24 (early preview)',
               path: '3.24',
               banner: 'unreleased',
