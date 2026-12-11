@@ -1,0 +1,177 @@
+---
+description: Install the Mylo server in your Calico Enterprise cluster with Helm, expose it through an ingress, and set up browser sign-in through Dex.
+content_type: how-to
+sidebar_label: Install the server
+---
+
+{/*
+  User story
+  As a cluster administrator, I want to deploy Mylo and let users sign in, so that engineers can use it.
+
+  Page plan: DOCS-3135.
+*/}
+
+# Install the $[myloname] server
+
+Install the $[myloname] server in your cluster, make it reachable over HTTPS, and register it with Dex so that users can sign in from their AI assistant.
+When you finish, users can [connect their AI assistant to $[myloname]](connect.mdx).
+
+## Before you begin
+
+- You have a $[prodname] cluster on Kubernetes or OpenShift.
+  It is a standalone or management cluster, not a managed cluster.
+- You have `helm` and `kubectl` access to the cluster, with rights to install a chart in the `tigera-operator` namespace.
+- You have access to the $[myloname] release files in the `<mylo-release-repo>` GitHub repository.
+  Contact Tigera Support for access.
+- You have a DNS name for $[myloname], such as `mylo.example.com`, that points to your ingress.
+- You have a TLS certificate for that name that your users' workstations trust.
+- You have an identity provider that $[prodname] can use through Dex: OIDC, Google OIDC, OpenShift, or LDAP.
+  Service account token login isn't enough.
+
+## Install the server
+
+The Helm chart runs a small operator, which deploys the $[myloname] server in the `calico-system` namespace.
+
+1. Download the release files and check them:
+
+   ```bash
+   gh release download $[myloRelease] --repo <mylo-release-repo> \
+     --pattern SHA256SUMS --pattern '$[myloChart]-$[myloVersion].tgz' \
+     --pattern '$[myloImage]-image-$[myloVersion]-amd64.tar.gz'
+   shasum -a 256 -c SHA256SUMS --ignore-missing
+   ```
+
+   If your nodes are arm64, download `$[myloImage]-image-$[myloVersion]-arm64.tar.gz` instead.
+
+1. Make the image available to your nodes.
+
+   To use a registry, load the image, then tag and push it:
+
+   ```bash
+   docker load -i $[myloImage]-image-$[myloVersion]-amd64.tar.gz
+   docker tag $[myloImage]:$[myloVersion] <your-registry>/$[myloImage]:$[myloVersion]
+   docker push <your-registry>/$[myloImage]:$[myloVersion]
+   ```
+
+   To work without a registry, import the image into containerd on every node.
+   The `ctr` tool can't read `gzip` files, so decompress the file first:
+
+   ```bash
+   gunzip -c $[myloImage]-image-$[myloVersion]-amd64.tar.gz | ssh <node> "sudo ctr -n k8s.io images import -"
+   ```
+
+1. Install the chart.
+   Set `image` to `<your-registry>/$[myloImage]`, or to `$[myloImage]` if you imported the image on each node:
+
+   ```bash
+   helm install $[myloChart] $[myloChart]-$[myloVersion].tgz -n tigera-operator \
+     --set image=<your-registry>/$[myloImage]
+   ```
+
+   On OpenShift, add `--set openshift=true`.
+   To pull the image with a secret other than `tigera-pull-secret`, add `--set imagePullSecrets[0].name=<secret>`.
+
+1. Check that the server is running:
+
+   ```bash
+   kubectl get deploy,svc -n calico-system $[myloServer]
+   kubectl get tigerastatus $[myloStatus]
+   ```
+
+   The deployment shows `2/2` ready, the service listens on port 443, and the `$[myloStatus]` status shows `Available` as `True`.
+
+## Expose the server through an ingress
+
+The server isn't reachable from outside the cluster until you add an ingress.
+The operator doesn't manage certificates for $[myloname], so you provide the TLS certificate.
+
+1. Create an ingress, or an OpenShift route, for your $[myloname] DNS name.
+   Configure it as follows:
+
+   - Backend: the `$[myloServer]` service in the `calico-system` namespace, port 443, over HTTPS.
+   - Path: `/mcp`.
+   - TLS: the certificate for your $[myloname] DNS name.
+   - Proxy buffering: off, so that streamed responses reach the client.
+   - Timeouts: raised well above the defaults, so that long-running tools can finish.
+
+1. If your certificate comes from a private certificate authority, tell your users to trust that authority on their workstations.
+   The $[myloname] client rejects certificates it doesn't trust.
+
+## Set up sign-in
+
+Users sign in to $[myloname] through Dex, the same sign-in service that $[prodname] Manager uses.
+Dex runs once you create an `Authentication` resource.
+
+1. If you haven't already, connect $[prodname] to your identity provider.
+   For the steps, see [Configure an external identity provider](../operations/cnx/configure-identity-provider.mdx).
+
+   For example, for an OIDC provider:
+
+   ```bash
+   kubectl -n tigera-operator create secret generic tigera-oidc-credentials \
+     --from-literal=clientID=<id> --from-literal=clientSecret=<secret>
+   kubectl apply -f - <<EOF
+   apiVersion: operator.tigera.io/v1
+   kind: Authentication
+   metadata:
+     name: tigera-secure
+   spec:
+     managerDomain: https://<manager-domain>
+     oidc:
+       issuerURL: <issuer-url>
+       usernameClaim: email
+   EOF
+   ```
+
+   Your identity provider must allow the redirect URI `https://<manager-domain>/dex/callback`.
+
+1. Wait until `kubectl get tigerastatus` shows every component as available.
+   The $[myloname] server restarts by itself and then accepts sign-in.
+
+1. Register $[myloname] as a Dex client:
+
+   ```bash
+   kubectl apply -f - <<EOF
+   apiVersion: dex.coreos.com/v1
+   kind: OAuth2Client
+   metadata:
+     name: mnqwy2ldn4ww2y3qzpzjzzeeeirsk
+     namespace: tigera-dex
+   id: $[myloDexClient]
+   name: Mylo
+   public: true
+   EOF
+   ```
+
+   Dex derives `metadata.name` from the client ID `$[myloDexClient]`.
+   Don't change either value.
+
+:::warning
+
+On this release of $[prodname], Dex doesn't enforce PKCE or block out-of-band redirects.
+A crafted sign-in link could let someone obtain a user's sign-in code.
+Tell your users to sign in only from links that their own $[myloname] client opens, and never to share a code that Dex shows them.
+
+:::
+
+## Uninstall $[myloname]
+
+1. Uninstall the chart and delete the server:
+
+   ```bash
+   helm uninstall $[myloChart] -n tigera-operator
+   kubectl -n calico-system delete deployment $[myloServer]
+   kubectl -n calico-system delete service $[myloServer]
+   ```
+
+1. Delete the ingress or route that you created for $[myloname].
+
+1. Delete the Dex client:
+
+   ```bash
+   kubectl -n tigera-dex delete oauth2client mnqwy2ldn4ww2y3qzpzjzzeeeirsk
+   ```
+
+## Next steps
+
+- [Connect your AI assistant to $[myloname]](connect.mdx)

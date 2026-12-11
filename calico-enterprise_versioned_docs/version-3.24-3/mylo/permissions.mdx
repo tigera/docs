@@ -1,0 +1,52 @@
+---
+description: The user identity Mylo signs in with and the Kubernetes permissions each kind of Mylo question needs in Calico Enterprise.
+content_type: reference
+sidebar_label: Permissions
+---
+
+{/*
+  User story
+  As a cluster administrator, I want to know what permissions each kind of Mylo question needs, so that I can grant the narrowest role.
+
+  Page plan: DOCS-3135.
+*/}
+
+# $[myloname] permissions
+
+$[myloname] runs every tool as the user who signed in.
+This page describes which identity that is, and which Kubernetes permissions each kind of question needs.
+
+## Identity
+
+The user that signs in to $[myloname] through Dex is the same Kubernetes user that $[prodname] Manager sees.
+Role bindings for that user apply to both Manager and $[myloname].
+
+| Setting | Kubernetes username |
+| --- | --- |
+| `usernameClaim: email` in the `Authentication` resource | The user's email address. |
+| Any other claim, with no `usernamePrefix` | `https://<manager-domain>/dex#<name>`. Role bindings must use this form. |
+
+The $[myloname] server impersonates the signed-in user, and it can impersonate only users and groups.
+The following identities are refused:
+
+- Service accounts.
+- `system:` identities, such as the OpenShift `system:admin` user.
+- A kubeconfig that itself impersonates another user.
+
+## Permissions by question
+
+If a user lacks a permission, the tool returns a permission error, or a partial result with a warning.
+It never works around the missing permission.
+
+| To ask about | The user needs | Why |
+| --- | --- | --- |
+| Resources, policies, tiers, IP pools, BGP, and operator status | `get`, `list`, and `watch` on those kinds. Cluster-wide for cluster-scoped kinds. | $[myloname] reads them through the Kubernetes and $[prodname] APIs. |
+| Policies in a tier | Read access to that tier. | $[prodname] enforces access per tier. Policies in tiers the user can't read are left out. |
+| Pods, services, and endpoint slices, for policy chains, backends, and health | Read access to pods, services, endpoint slices, and namespaces in the namespaces you ask about. | The tools look up the workload before they evaluate policy. |
+| Pod logs | `get` on `pods/log`. | Reading logs is a separate permission in Kubernetes. |
+| Node-level checks: BGP sessions, tunnels, iptables or nftables rules, routes, and packet traces | `create` on `pods/exec` for the `calico-node` pods. | These tools run read-only commands inside `calico-node`. |
+| Flow logs and policy activity | Read access to the flow log and policy activity data. See [Configure RBAC for Elasticsearch logs](../observability/elastic/rbac-elasticsearch.mdx). | This data comes from $[prodname]'s log services, not from the Kubernetes API. |
+
+On this release of $[prodname], only users with cluster-wide read access can query flow logs through $[myloname].
+
+Give each user the narrowest role that covers the rows above, for the namespaces and tiers they work with.
