@@ -210,6 +210,17 @@ module.exports = {
         },
         {
           type: 'category',
+          label: 'BGP EVPN',
+          link: { type: 'doc', id: 'networking/evpn/index' },
+          items: [
+            'networking/evpn/about-evpn',
+            'networking/evpn/configure-evpn',
+            'networking/evpn/troubleshoot',
+            'reference/evpn-support',
+          ],
+        },
+        {
+          type: 'category',
           label: 'Calico Enterprise networking for KubeVirt',
           link: { type: 'doc', id: 'networking/kubevirt/index' },
           items: [
@@ -689,7 +700,11 @@ module.exports = {
                   type: 'category',
                   label: 'bgp',
                   link: { type: 'doc', id: 'reference/clis/calicoctl/bgp/index' },
-                  items: ['reference/clis/calicoctl/bgp/overview', 'reference/clis/calicoctl/bgp/peers'],
+                  items: [
+                    'reference/clis/calicoctl/bgp/overview',
+                    'reference/clis/calicoctl/bgp/peers',
+                    'reference/clis/calicoctl/bgp/evpn-routes',
+                  ],
                 },
                 'reference/clis/calicoctl/captured-packets',
                 {
@@ -790,6 +805,7 @@ module.exports = {
             'reference/resources/deeppacketinspection',
             'reference/resources/earlynetworkconfiguration',
             'reference/resources/egressgatewaypolicy',
+            'reference/resources/evpnrouter',
             'reference/resources/externalnetwork',
             'reference/resources/felixconfig',
             'reference/resources/globalalert',
