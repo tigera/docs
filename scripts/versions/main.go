@@ -97,6 +97,10 @@ func (c Components) revalidate() {
 			} else {
 				component.Image = fmt.Sprintf("tigera/%s", componentName)
 			}
+		} else if !strings.Contains(component.Image, "/") {
+			// versions.yml sets some images without a namespace, such as eck-operator.
+			// The docs build image paths from this value, so add the tigera/ namespace.
+			component.Image = fmt.Sprintf("tigera/%s", component.Image)
 		}
 	}
 }
