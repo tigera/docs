@@ -77,8 +77,10 @@ jobs:
           git add static/calico
           git commit -q -m "$PR_TITLE"
           git push --force origin "$BOT_BRANCH"
-          NUM=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BOT_BRANCH" --state open \
-            --json number --jq '.[0].number // empty')
+          # Only match a PR from this repository's own branch, opened by the bot.
+          # A fork can use the same branch name.
+          NUM=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${BOT_BRANCH}" \
+            --jq '[.[] | select(.user.login == "github-actions[bot]")][0].number // empty')
           if [ -z "$NUM" ]; then
             URL=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BOT_BRANCH" \
               --title "$PR_TITLE" --body "Updates the third-party attribution reports.")
@@ -119,14 +121,16 @@ jobs:
             echo ""
             echo "Run: ${RUN_URL}"
           } > issue-body.md
-          NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+          # Only match an issue the bot opened. Anyone can open one with the same title.
+          NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author 'app/github-actions' \
             --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty')
           if [ -z "$NUM" ]; then
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" --body-file issue-body.md
             exit 0
           fi
-          # Comment only when the results changed since the last post.
-          LAST=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUM/comments?per_page=100" --jq '.[-1].body // empty')
+          # Comment only when the results changed since the bot's last post.
+          LAST=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$NUM/comments" \
+            | jq -r '[.[][] | select(.user.login == "github-actions[bot]")] | last | .body // empty')
           [ -n "$LAST" ] || LAST=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUM" --jq '.body')
           if [[ "$LAST" != *"$(cat "$SUMMARY")"* ]]; then
             gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body-file issue-body.md
@@ -137,7 +141,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+          NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author 'app/github-actions' \
             --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$NUM" ]; then
             gh issue close "$NUM" --repo "$GITHUB_REPOSITORY" \
