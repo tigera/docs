@@ -54,7 +54,7 @@ Global Flags:
    The following result indicates that the IP is not assigned to an endpoint.
 
    ```
-   IP 192.168.1.2 is not currently assigned
+   192.168.1.2 is not assigned
    ```
 
 1. Print the information associated with a different IP address.
@@ -67,28 +67,39 @@ Global Flags:
 
    ```
    IP 10.244.118.70 is in use
-   Handle ID: k8s-pod-network.abc123
+   Handle ID: k8s-pod-network.5f3c9a1e7b2d4c6f8a0e1b3d5c7f9a2e4b6d8c0f1a3e5b7d9c2f4a6e8b0d1c3f
    Active Owner Attributes:
-     pod: nano-66d4c99f8b-jm5s9
      namespace: default
      node: ip-172-16-101-160.us-west-2.compute.internal
+     pod: nano-66d4c99f8b-jm5s9
+     timestamp: 2026-12-10 14:03:27.512834019 +0000 UTC
    ```
+
+   The owner attributes are sorted by name.
+   The `timestamp` attribute records when the address was assigned, in UTC.
 
    For a KubeVirt VM IP, alternate owner attributes may also be shown (for example, during a live migration):
 
    ```
    IP 10.244.118.80 is in use
-   Handle ID: k8s-pod-network.def456
+   Handle ID: k8s-pod-network.vmi.default.my-vm
    Active Owner Attributes:
      namespace: default
      node: worker-node-1
-     vmi: my-vm
      pod: virt-launcher-my-vm-abc12
+     timestamp: 2026-12-10 14:03:27.512834019 +0000 UTC
+     vm-uid: 3d1f6b2a-8c4e-4f7a-9b0d-2e5c7a9f1b3d
+     vmi-name: my-vm
+     vmi-uid: 7a2c4e6f-1b3d-4a5c-8e9f-0b2d4f6a8c1e
    Alternate Owner Attributes:
      namespace: default
      node: worker-node-2
-     vmi: my-vm
      pod: virt-launcher-my-vm-def34
+     timestamp: 2026-12-10 15:21:09.104827336 +0000 UTC
+     vm-uid: 3d1f6b2a-8c4e-4f7a-9b0d-2e5c7a9f1b3d
+     vmi-name: my-vm
+     vmi-uid: 7a2c4e6f-1b3d-4a5c-8e9f-0b2d4f6a8c1e
+     vmim-uid: 9e1b3d5f-7a2c-4e6a-8c0f-1d3b5e7a9c2f
    ```
 
 1. Print a summary of IP usage.
@@ -100,12 +111,12 @@ Global Flags:
    The table shows usage for each IP Pool:
 
    ```
-   +----------+-------------------+------------+------------+--------------+-------------------+-------------+
-   | GROUPING |       CIDR        | IPS TOTAL  | IPS IN USE | IPS RESERVED |     IPS FREE      | IPS COOLING |
-   +----------+-------------------+------------+------------+--------------+-------------------+-------------+
-   | IP Pool  | 10.65.0.0/16      |      65536 |     5 (0%) |    1024 (2%) |       64507 (98%) |      0 (0%) |
-   | IP Pool  | fd5f:abcd:64::/48 | 1.2089e+24 |     7 (0%) |       0 (0%) | 1.2089e+24 (100%) |      0 (0%) |
-   +----------+-------------------+------------+------------+--------------+-------------------+-------------+
+   +----------+----------------------------------+-----------+------------+--------------+------------------+-------------+
+   | GROUPING |               CIDR               | IPS TOTAL | IPS IN USE | IPS RESERVED |     IPS FREE     | IPS COOLING |
+   +----------+----------------------------------+-----------+------------+--------------+------------------+-------------+
+   | IP Pool  | 10.65.0.0/16                     |     65536 |     5 (0%) |    1024 (2%) |      64507 (98%) |      0 (0%) |
+   | IP Pool  | fd5f:abcd:64:4f2c:ec1b:27b9::/96 | 4.295e+09 |     7 (0%) |       0 (0%) | 4.295e+09 (100%) |      0 (0%) |
+   +----------+----------------------------------+-----------+------------+--------------+------------------+-------------+
    ```
 
    - `IPS IN USE` counts addresses that are currently assigned, or recently released and temporarily unavailable for reuse.
@@ -124,14 +135,14 @@ Global Flags:
    As well as the total usage per IP Pool, the table shows usage for block that has been allocated from those pools:
 
    ```
-   +----------+-------------------------------------------+------------+------------+--------------+-------------------+-------------+
-   | GROUPING |                   CIDR                    | IPS TOTAL  | IPS IN USE | IPS RESERVED |     IPS FREE      | IPS COOLING |
-   +----------+-------------------------------------------+------------+------------+--------------+-------------------+-------------+
-   | IP Pool  | 10.65.0.0/16                              |      65536 |     5 (0%) |    1024 (2%) |       64507 (98%) |      0 (0%) |
-   | Block    | 10.65.79.0/26                             |         64 |     5 (8%) |       0 (0%) |          59 (92%) |      0 (0%) |
-   | IP Pool  | fd5f:abcd:64::/48                         | 1.2089e+24 |     7 (0%) |       0 (0%) | 1.2089e+24 (100%) |      0 (0%) |
-   | Block    | fd5f:abcd:64:4f2c:ec1b:27b9:1989:77c0/122 |         64 |    7 (11%) |       0 (0%) |          57 (89%) |      0 (0%) |
-   +----------+-------------------------------------------+------------+------------+--------------+-------------------+-------------+
+   +----------+-------------------------------------------+-----------+------------+--------------+------------------+-------------+
+   | GROUPING |                   CIDR                    | IPS TOTAL | IPS IN USE | IPS RESERVED |     IPS FREE     | IPS COOLING |
+   +----------+-------------------------------------------+-----------+------------+--------------+------------------+-------------+
+   | IP Pool  | 10.65.0.0/16                              |     65536 |     5 (0%) |    1024 (2%) |      64507 (98%) |      0 (0%) |
+   | Block    | 10.65.79.0/26                             |        64 |     5 (8%) |       0 (0%) |         59 (92%) |      0 (0%) |
+   | IP Pool  | fd5f:abcd:64:4f2c:ec1b:27b9::/96          | 4.295e+09 |     7 (0%) |       0 (0%) | 4.295e+09 (100%) |      0 (0%) |
+   | Block    | fd5f:abcd:64:4f2c:ec1b:27b9:1989:77c0/122 |        64 |    7 (11%) |       0 (0%) |         57 (89%) |      0 (0%) |
+   +----------+-------------------------------------------+-----------+------------+--------------+------------------+-------------+
    ```
 
    An IP pool's counts cover the whole pool CIDR, including addresses that no block has been allocated from yet.
@@ -163,13 +174,19 @@ Global Flags:
    Table shows current IPAM configuration:
 
    ```
-   +--------------------+-------+
-   |      PROPERTY      | VALUE |
-   +--------------------+-------+
-   | StrictAffinity     | false |
-   | AutoAllocateBlocks | true  |
-   +--------------------+-------+
+   +------------------------------+--------------------------------------------+
+   |           PROPERTY           |                   VALUE                    |
+   +------------------------------+--------------------------------------------+
+   | StrictAffinity               | false                                      |
+   | AutoAllocateBlocks           | true                                       |
+   | MaxBlocksPerHost             | 0                                          |
+   | KubeVirtVMAddressPersistence | (*ipam.VMAddressPersistence)(0xc000a1c2f0) |
+   | IPCooldownSeconds            | 0                                          |
+   +------------------------------+--------------------------------------------+
    ```
+
+   The `KubeVirtVMAddressPersistence` row shows a memory address, not the setting.
+   To see the setting, read the `kubeVirtVMAddressPersistence` field of the [IPAM configuration](../../resources/ipamconfig.mdx) resource.
 
 ### Options
 
