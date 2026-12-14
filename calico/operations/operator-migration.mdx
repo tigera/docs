@@ -59,10 +59,40 @@ Do not edit or delete any resources in the `kube-system` Namespace during the fo
 
 :::
 
-1. Install the Tigera Operator and custom resource definitions.
+1. Check which CRD mode your cluster uses:
 
    ```bash
-   kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml
+   kubectl get crd ippools.projectcalico.org
+   ```
+
+   If the command finds the CRD, your cluster uses native v3 CRDs.
+   If it returns `NotFound`, your cluster uses the aggregation API server (v1 CRDs).
+
+1. Apply the custom resource definitions for your cluster's CRD mode.
+   Apply only the bundle that matches your mode.
+   If the v1 CRDs are present, the operator uses the aggregation API server, so applying them to a native v3 cluster switches its mode.
+
+   - **Native v3 CRDs on Kubernetes 1.36 and later:**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v3_projectcalico_org.yaml
+     ```
+
+   - **Native v3 CRDs on Kubernetes 1.34 or 1.35:**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v3_projectcalico_org-v1beta1.yaml
+     ```
+
+   - **Aggregation API server (v1 CRDs):**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml
+     ```
+
+1. Install the Tigera Operator.
+
+   ```bash
    kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/tigera-operator.yaml
    ```
 
