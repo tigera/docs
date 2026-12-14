@@ -44,6 +44,10 @@ and calculate how to take ownership of them. The operator will maintain existing
 
 - Ensure that your $[prodname] installation is configured to use the Kubernetes datastore. If your cluster uses etcdv3 directly, you must follow [the datastore migration procedure](datastore-migration.mdx) before following this document.
 - Migration to $[prodname] $[version] operator-managed installation is supported only from $[prodname] $[version] manifest-based installation
+- Make sure `FELIX_*` environment variables are set only on the `calico-node` container of the `calico-node` DaemonSet.
+  The migration copies them from that container into the default FelixConfiguration.
+  A `FELIX_*` variable on any other container in the DaemonSet, including init containers, stops the migration with an `unexpected env vars` error.
+  If you use `kubectl set env`, pass `-c calico-node` so the variable goes only on that container.
 
 ## How to
 
@@ -61,12 +65,6 @@ Do not edit or delete any resources in the `kube-system` Namespace during the fo
    kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml
    kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/tigera-operator.yaml
    ```
-
-   :::note
-
-   Due to the large size of the CRD bundle, `kubectl apply` might exceed request limits. Instead, use `kubectl create` or `kubectl replace`.
-
-   :::
 
 1. Trigger the operator to start a migration by creating an `Installation` resource. The operator will auto-detect your existing $[prodname] settings and fill out the spec section.
 
