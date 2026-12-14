@@ -237,6 +237,34 @@ OpenStack clusters do not run kube-controllers, so the migration has to be run o
 1. Upgrade $[prodname].
 2. Run the one-time migration described in [Migrating policy data](openstack-upgrade.mdx#migrating-policy-data-when-upgrading-from-earlier-than-v332).
 
+{/* 3.34 · calico#14065 */}
+
+## Manifests on Kubernetes 1.34 and 1.35 need the CNI annotation policy changed
+
+This affects you if you install or upgrade $[prodname] from manifests, such as `calico.yaml`, on Kubernetes 1.34 or 1.35.
+Operator installs, including those from the Helm chart, use the API version the cluster serves and need no change.
+
+3.34 adds the `strip-cni-annotations.projectcalico.org` MutatingAdmissionPolicy, which removes the $[prodname] CNI plugin's annotations from new pods, and a MutatingAdmissionPolicyBinding of the same name.
+The manifests ship both at `admissionregistration.k8s.io/v1`, which Kubernetes serves only from 1.36.
+On 1.34 and 1.35, `kubectl apply` creates everything else in the manifest, then exits 1 with `no matches for kind "MutatingAdmissionPolicy" in version "admissionregistration.k8s.io/v1"` and the same error for the binding.
+$[prodname] runs normally, but a script, CI job or GitOps tool that checks the exit code reports the apply as failed.
+Without the policy, creating a pod that already carries these annotations is refused, unless the creator is allowed to write them.
+
+1. **Before you upgrade**, pick one of these:
+   - Upgrade Kubernetes to 1.36 or later.
+   - Turn on the MutatingAdmissionPolicy API with both the `--feature-gates=MutatingAdmissionPolicy=true` and `--runtime-config=admissionregistration.k8s.io/v1beta1=true` API server flags.
+     Then change the `apiVersion` of both the policy and its binding to `admissionregistration.k8s.io/v1beta1`:
+
+     ```bash
+     perl -0pi -e 's|admissionregistration.k8s.io/v1\nkind: MutatingAdmissionPolicy|admissionregistration.k8s.io/v1beta1\nkind: MutatingAdmissionPolicy|g' calico.yaml
+     ```
+
+     Changing only the policy is not enough.
+     `kubectl apply` still fails on the binding, and the policy does nothing without it.
+   - If you can't set API server flags, as on most managed Kubernetes 1.34 and 1.35 clusters such as EKS, AKS and GKE, delete the MutatingAdmissionPolicy and the MutatingAdmissionPolicyBinding from the manifest before you apply it.
+     The cluster can't use them without the API, so removing them changes nothing except the exit code.
+2. Upgrade $[prodname].
+
 {/* 3.34 · calico#14529, calico#14065 */}
 
 ## Known issues when downgrading from $[prodname] 3.34 to an earlier version
