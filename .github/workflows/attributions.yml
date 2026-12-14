@@ -1,0 +1,145 @@
+name: Attribution reports
+
+# Keeps the Calico Open Source third-party attribution reports in step with
+# each version's latest release. Opens or updates a pull request when a report
+# can be refreshed from FOSSA. Opens or updates an issue when a person needs to
+# look. See scripts/update-attributions.mjs.
+
+on:
+  schedule:
+    # Monday at 08:00 UTC, after the weekly link check.
+    - cron: '0 8 * * 1'
+  push:
+    branches: [main]
+    paths:
+      - 'calico_versioned_docs/*/releases.json'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: attribution-reports
+  cancel-in-progress: false
+
+env:
+  BOT_BRANCH: bot/attribution-reports
+  # The Jira ticket that tracks this automation. Bot PR titles cite it.
+  JIRA_TICKET: DOCS-3230
+  PR_TITLE: 'DOCS-3230: Update third-party attribution reports'
+  ISSUE_TITLE: Third-party attribution reports need attention
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Refresh reports from FOSSA
+        id: update
+        env:
+          FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          ATTRIBUTIONS_SUMMARY: ${{ runner.temp }}/summary.md
+        run: |
+          set +e
+          node scripts/update-attributions.mjs
+          status=$?
+          set -e
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          case "$status" in
+            0|2) ;;
+            3) echo "::error::FOSSA_API_KEY is missing or empty. Set the repository secret."; exit 1 ;;
+            *) echo "::error::scripts/update-attributions.mjs crashed with exit code $status. See the log above."; exit 1 ;;
+          esac
+          cat "$ATTRIBUTIONS_SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$(git status --porcelain -- static/calico)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update the pull request
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Versions whose report changed, for example "3.32 3.33".
+          VERSIONS=$(git status --porcelain -- static/calico | sed -E 's#.*static/calico/([^/]+)/.*#\1#' | sort -uV | tr '\n' ' ')
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$BOT_BRANCH"
+          git add static/calico
+          git commit -q -m "$PR_TITLE"
+          git push --force origin "$BOT_BRANCH"
+          NUM=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BOT_BRANCH" --state open \
+            --json number --jq '.[0].number // empty')
+          if [ -z "$NUM" ]; then
+            URL=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BOT_BRANCH" \
+              --title "$PR_TITLE" --body "Updates the third-party attribution reports.")
+            NUM=${URL##*/}
+          fi
+          {
+            echo "Updates the third-party attribution reports for Calico Open Source $VERSIONS to match each version's latest release."
+            echo ""
+            echo "Jira: https://tigera.atlassian.net/browse/$JIRA_TICKET"
+            echo ""
+            echo "Previews:"
+            for v in $VERSIONS; do
+              echo "- https://deploy-preview-$NUM--calico-docs-preview-next.netlify.app/calico/$v/licenses/third-party-attributions.html"
+            done
+          } > pr-body.md
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$NUM" -F body=@pr-body.md > /dev/null
+
+      - name: Open or update an issue
+        if: steps.update.outputs.status == '2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY: ${{ runner.temp }}/summary.md
+        run: |
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "The attribution report check could not refresh every report on its own."
+            echo ""
+            cat "$SUMMARY"
+            echo ""
+            echo "If a dependency file changed after the newest FOSSA scan, the release tag needs its own scan."
+            echo "On a checkout of the tag, run:"
+            echo ""
+            echo '```'
+            echo "fossa analyze --static-only-analysis --project 'git@github.com:projectcalico/calico.git' --revision <tag commit> --branch release-v<X.Y>"
+            echo '```'
+            echo ""
+            echo "The project name must match exactly, or the workflow won't find the scan. Then run the workflow again."
+            echo ""
+            echo "Run: ${RUN_URL}"
+          } > issue-body.md
+          NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -z "$NUM" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" --body-file issue-body.md
+            exit 0
+          fi
+          # Comment only when the results changed since the last post.
+          LAST=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUM/comments?per_page=100" --jq '.[-1].body // empty')
+          [ -n "$LAST" ] || LAST=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUM" --jq '.body')
+          if [[ "$LAST" != *"$(cat "$SUMMARY")"* ]]; then
+            gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body-file issue-body.md
+          fi
+
+      - name: Close the issue when every report is current
+        if: steps.update.outputs.status == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"$ISSUE_TITLE\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$NUM" ]; then
+            gh issue close "$NUM" --repo "$GITHUB_REPOSITORY" \
+              --comment "Every report now matches its release, or a pull request is open to fix it. Closing."
+          fi
