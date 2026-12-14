@@ -50,6 +50,8 @@ If your $[prodname] deployment is configured to peer with BGP routers outside th
 - For ECMP load balancing to services, the upstream routers must be configured to use BGP multipath.
 - You need at least one external node outside the cluster that acts as a router, route reflector, or ToR that is peered with calico nodes inside the cluster.
 - Services must be configured with the correct service mode (“Cluster” or “Local”) for your implementation. For `externalTrafficPolicy: Local`, the service must be type `LoadBalancer` or `NodePort`.
+- To withhold service IP ranges from specific peers, Typha and every calico-node must run a version that supports the BGPFilter `services` rule, and any custom BIRD templates must be refreshed from that version.
+  See [Custom BGP configuration](custom-bgp-config.mdx).
 
 **Limitations**
 
@@ -262,9 +264,18 @@ kubectl label node control-plane-01 node.kubernetes.io/exclude-from-external-loa
 
 ### Withhold service IP ranges from specific peers
 
-By default every BGP peer receives every service IP range listed on the BGPConfiguration. To keep a range type from some peers and not others, attach a [BGPFilter](../../reference/resources/bgpfilter.mdx) with a `services` rule to those peers. The rule names a range type, `ClusterIP`, `ExternalIP` or `LoadBalancerIP`, and matches every CIDR of that type on the BGPConfiguration, including the /32 or /128 route for a single Service. You do not copy the CIDRs into the filter, and the filter follows later changes to the BGPConfiguration.
+By default, every BGP peer receives every service IP range listed on the BGPConfiguration.
+To keep a range type from some peers, attach a [BGPFilter](../../reference/resources/bgpfilter.mdx) with a `services` rule to those peers.
+The rule names a range type: `ClusterIP`, `ExternalIP`, or `LoadBalancerIP`.
+It matches every CIDR of that type on the BGPConfiguration, including the /32 or /128 route advertised for a single service.
+You don't copy the CIDRs into the filter, and the filter follows later changes to the BGPConfiguration.
 
-1. Create a filter with one `Reject` rule per range type you want to withhold. This example withholds all three types:
+The rule matches only the CIDRs that the BGPConfiguration lists for its type, so list the cluster IP range of every address family under `serviceClusterIPs` before you attach a `ClusterIP` rule.
+If a node sets the deprecated CALICO_ADVERTISE_CLUSTER_IPS environment variable, the rule on that node matches that value only, and later edits to `serviceClusterIPs` don't reach that node.
+Replace the variable with `serviceClusterIPs` on the BGPConfiguration before you scope advertisement.
+
+1. Create a filter with one `Reject` rule for each range type you want to withhold.
+   This example withholds all three types:
 
    ```bash
    kubectl apply -f - <<EOF
@@ -286,9 +297,10 @@ By default every BGP peer receives every service IP range listed on the BGPConfi
    EOF
    ```
 
-   For a dual-stack cluster, add the same rules under `exportV6`. A rule in `exportV4` matches only the IPv4 CIDRs of its type, and a rule in `exportV6` only the IPv6 ones.
+   For a dual-stack cluster, add the same rules under `exportV6`.
+   A rule in `exportV4` matches only the IPv4 CIDRs of its type, and a rule in `exportV6` only the IPv6 CIDRs.
 
-1. Add the filter to the `filters` list of each BGPPeer that must not receive the ranges. List it **before** any filter that accepts every route:
+1. Add the filter to the `filters` list of each BGPPeer that must not receive the ranges:
 
    ```yaml
    apiVersion: projectcalico.org/v3
@@ -300,41 +312,47 @@ By default every BGP peer receives every service IP range listed on the BGPConfi
      asNumber: 64512
      filters:
        - no-service-ips
-       - allow-all-export
    ```
 
-   Filters run in list order, rules in rule order, and the first match wins. An accept-all filter listed first, or an `Accept` rule above the `services` rule inside one filter, sends the ranges before the reject is reached. Peers without the filter, and the node-to-node mesh, are not affected.
+   Filters run in list order and rules in rule order, and the first match wins.
+   If the peer also lists a filter that accepts every route, put `no-service-ips` *before* it.
+   An accept-all filter listed first, or an `Accept` rule above the `services` rule in one filter, sends the ranges before the reject is reached.
+   Peers without the filter and the node-to-node mesh aren't affected.
 
-1. Check what the peer receives. On a node that peers with it, run:
+1. Check what the peer receives.
+   Run the commands in the calico-node pod on a node that has a BGP session with the peer.
+   For a global peer, every node has one.
+   The protocol name is `Global_` or `Node_` followed by the peer IP with dots replaced by underscores.
 
    ```bash
    kubectl exec -n calico-system <calico-node-pod> -c calico-node -- birdcl show route export Global_10_128_0_76
    ```
 
-   The protocol name is `Global_` or `Node_` followed by the peer IP with dots replaced by underscores. The withheld ranges are absent from the output. To see the rendered rule, run:
+   The withheld ranges are absent from the output.
+   To see the rendered rule, run:
 
    ```bash
    kubectl exec -n calico-system <calico-node-pod> -c calico-node -- grep -A4 "BGPFilter no-service-ips" /etc/calico/confd/config/bird.cfg
    ```
 
-   Each `services` rule renders as one line with the CIDRs of its type, for example `if ((net ~ [ 10.96.0.0/12+ ])) then { reject; }`. A type with no CIDRs on the BGPConfiguration renders no line.
+   Each `services` rule renders as one line with the CIDRs of its type, for example `if ((net ~ [ 10.96.0.0/12+ ])) then { reject; }`.
+   A type with no CIDRs on the BGPConfiguration renders no line.
+   Rules under `exportV6` render in `bird6.cfg` and are served by the IPv6 BIRD daemon.
+   To check them, add `-s /var/run/calico/bird6.ctl` to the `birdcl` command and read `/etc/calico/confd/config/bird6.cfg`.
 
-:::note
+:::warning[Version skew]
 
-A `services: {type: ClusterIP}` rule matches the `serviceClusterIPs` list on the default BGPConfiguration. List the cluster IP range of every address family there before you attach the filter. If a node sets the deprecated CALICO_ADVERTISE_CLUSTER_IPS environment variable, that value replaces the list on that node and later BGPConfiguration edits are ignored there, so do not rely on it on a cluster that scopes advertisement.
-
-:::
-
-:::caution
-
-Add `services` rules only after Typha and every calico-node run a version that supports them, and after any custom BIRD templates are refreshed, see [Custom BGP configuration](custom-bgp-config.mdx). An older calico-node drops the field and renders the rule as a plain `Reject` or `Accept` with no condition, so the peer receives nothing, or every route, from that node. Before you downgrade, remove the `services` rules first, `Accept` rules before `Reject` rules.
+An older calico-node drops the `services` field and renders the rule as a plain `Reject` or `Accept` with no condition.
+The peer then receives nothing, or every route, from that node.
+Before you downgrade, replace each `services` rule with a `cidr` rule that lists the same CIDRs with `matchOperator: In`, `Accept` rules first, so the peer keeps receiving the same routes on the old version.
 
 :::
 
 ### Fine-grained IP range advertisement
 
 The [BGPFilter](../../reference/resources/bgpfilter.mdx) resource in conjunction with BGPPeer resource can be used for fine-grained control over which routes
-and IP ranges are exported or imported to or from the specified peers respectively. To withhold a whole service IP range type without listing its CIDRs, see [Withhold service IP ranges from specific peers](#withhold-service-ip-ranges-from-specific-peers).
+and IP ranges are exported or imported to or from the specified peers respectively.
+To withhold a whole service IP range type without listing its CIDRs, see [Withhold service IP ranges from specific peers](#withhold-service-ip-ranges-from-specific-peers).
 
 ## Tutorial
 
