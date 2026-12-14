@@ -56,25 +56,30 @@ You can filter the stream to see only the logs for a particular policy, namespac
 
 The following table describes the flow log data types used by Calico Whisker.
 
-| Name                              | Datatype          | Description                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start_time`                      | date              | Start time of log collection in Unix timestamp format.                                                                                                                                                                                                                                                                                               |
-| `end_time`                        | date              | End time of log collection in Unix timestamp format.                                                                                                                                                                                                                                                                                                 |
-| `action`                          | keyword           | - `allow`: Calico accepted the flow.<br />- `deny`: Calico denied the flow.                                                                                                                                                                                                                                                              |
-| `bytes_in`                        | long              | Number of incoming bytes within the timeframe.                                                                                                                                                                                                                                                                                                      |
-| `bytes_out`                       | long              | Number of outgoing bytes within the timeframe.                                                                                                                                                                                                                                                                                                      |
-| `dest_name`                       | keyword           | Contains one of the following values:<br />- Name of the destination pod.<br />- Name of the pod that was aggregated or the endpoint is not a pod.                                                                                        |
-| `dest_namespace`                  | keyword           | Namespace of the destination endpoint. A `-` means the endpoint is not namespaced.                                                                                                                                                                                                                                                                   |
-| `dest_port`                       | long              | Destination port. Not applicable for ICMP packets.                                                                                                                                                                                                                                                                                                   |
-| `dest_labels`                     | array of keywords | Labels applied to the destination pod.                                                                                                                                                                                                                                                                        |
-| `reporter`                        | keyword           | - `src`: flow came from the source that initiated the connection.<br />- `dst`: flow came from the destination that received the initial connection.                                                                                                                                                                                                            |
-| `packets_in`                      | long              | Number of incoming packets within the timeframe.                                                                                                                                                                                                                                                                                                    |
-| `packets_out`                     | long              | Number of outgoing packets within the timeframe.                                                                                                                                                                                                                                                                                                    |
-| `protocol`                        | keyword           | Protocol.                                                                                                                                                                                                                                                                                                                                            |
-| `policies`                        | array of arrays   | List of policies that interacted with this flow.                                                                                                                                                                                                                                              |
-| `source_name`                     | keyword           | Contains one of the following values: <br />- Name of the source pod.<br />- Name of the pod that was aggregated or the endpoint is not a pod. Check <code>source_name_aggr</code> for more information, such as the name of the pod if it was aggregated.                                                                                           |
-| `source_namespace`                | keyword           | Namespace of the source endpoint. A `-` means the endpoint is not namespaced.                                                                                                                                                                                                                                                                        |
-| `source_labels`                   | array of keywords | Labels applied to the source pod. A hyphen indicates aggregation.                                                                                                                                                                                                                                                                                    |
+| Name | Datatype | Description |
+| --- | --- | --- |
+| `start_time` | date | Start time of the flow, as an RFC 3339 timestamp. |
+| `end_time` | date | End time of the flow, as an RFC 3339 timestamp. |
+| `action` | keyword | Final action for the flow. Values are case-sensitive.<br />- `Allow`: Calico accepted the flow.<br />- `Deny`: Calico denied the flow. |
+| `bytes_in` | long | Number of incoming bytes within the timeframe. |
+| `bytes_out` | long | Number of outgoing bytes within the timeframe. |
+| `dest_name` | keyword | Name of the destination. Its meaning depends on `dest_type`:<br />- `WorkloadEndpoint`: the pods that share a generated name prefix.<br />- `HostEndpoint`: the host endpoint name.<br />- `NetworkSet`: the network set name.<br />- `Network`: `PUBLIC NETWORK` or `PRIVATE NETWORK`. |
+| `dest_namespace` | keyword | Namespace of the destination endpoint. A `-` means the endpoint is not namespaced. |
+| `dest_type` | keyword | Type of the destination: `WorkloadEndpoint`, `HostEndpoint`, `NetworkSet`, or `Network`. Omitted when the type is not known. |
+| `dest_ips` | array of keywords | Distinct destination IP addresses seen in the flow. Holds at most 100 addresses, so it can be incomplete. Omitted when empty. |
+| `dest_port` | long | Destination port. Not applicable for ICMP packets. |
+| `dest_labels` | keyword | Labels that all destination pods in the flow share, joined with ` \| `. |
+| `service` | object | Destination service of the flow, with `name`, `namespace`, `port`, and `port_name` fields. Omitted when the flow does not target a service. |
+| `reporter` | keyword | Values are case-sensitive.<br />- `Src`: flow came from the source that initiated the connection.<br />- `Dst`: flow came from the destination that received the initial connection. |
+| `packets_in` | long | Number of incoming packets within the timeframe. |
+| `packets_out` | long | Number of outgoing packets within the timeframe. |
+| `protocol` | keyword | Protocol. |
+| `policies` | object | Policy rules that acted on this flow. `enforced` lists the rules that applied. `pending` lists the rules that would apply if you include staged policies. Each entry has `kind`, `name`, `namespace`, `tier`, `action` (`Allow`, `Deny`, or `Pass`), `policy_index`, `rule_index`, and `trigger` fields. |
+| `source_name` | keyword | Name of the source. Its meaning depends on `source_type`:<br />- `WorkloadEndpoint`: the pods that share a generated name prefix.<br />- `HostEndpoint`: the host endpoint name.<br />- `NetworkSet`: the network set name.<br />- `Network`: `PUBLIC NETWORK` or `PRIVATE NETWORK`. |
+| `source_namespace` | keyword | Namespace of the source endpoint. A `-` means the endpoint is not namespaced. |
+| `source_type` | keyword | Type of the source: `WorkloadEndpoint`, `HostEndpoint`, `NetworkSet`, or `Network`. Omitted when the type is not known. |
+| `source_ips` | array of keywords | Distinct source IP addresses seen in the flow. Holds at most 100 addresses, so it can be incomplete. Omitted when empty. |
+| `source_labels` | keyword | Labels that all source pods in the flow share, joined with ` \| `. |
 
 ## Viewing flow logs
 
@@ -139,6 +144,10 @@ Port forwarding is fine for a quick look, but it only works from a workstation w
    kubectl patch whisker default --type merge \
      -p '{"spec":{"ingressGateway":{"hostname":"whisker.example.com"}}}'
    ```
+
+   Set `hostname` to a DNS name only, such as `whisker.example.com`.
+   Do not include a scheme such as `https://`, a port, or a path.
+   The operator uses this value as the hostname of the Gateway listener.
 
    To place the Gateway in a namespace of your choosing, add `gatewayNamespace`. The operator creates the namespace if it does not exist:
 
