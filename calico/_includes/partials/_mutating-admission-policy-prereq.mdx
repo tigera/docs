@@ -1,0 +1,33 @@
+import If from '@site/src/___new___/components/If';
+
+On Kubernetes 1.34 and 1.35, the MutatingAdmissionPolicy API is beta and is turned off by default.
+Native `projectcalico.org/v3` CRDs need this API.
+To turn it on, add both of these flags to the Kubernetes API server:
+
+```
+--feature-gates=MutatingAdmissionPolicy=true
+--runtime-config=admissionregistration.k8s.io/v1beta1=true
+```
+
+Set both flags.
+If you set only the feature gate, the API server can fail to start.
+
+To check that the API server serves the API, run the following command:
+
+```bash
+kubectl api-resources | grep -i mutatingadmissionpolic
+```
+
+The output lists `mutatingadmissionpolicies` and `mutatingadmissionpolicybindings`.
+
+If the API is missing, you see one of these errors:
+
+- `kubectl` can't create the MutatingAdmissionPolicy resources in the v3 CRD bundle, and reports `no matches for kind "MutatingAdmissionPolicy" in version "admissionregistration.k8s.io/v1beta1"`.
+- The `tigera-operator` pod restarts again and again, and its log contains `v3 CRD mode requires MutatingAdmissionPolicy support (Kubernetes 1.32+), which this cluster does not serve`.
+
+<If condition={props.install === 'operator'}>
+
+If you can't set API server flags, for example on EKS, AKS, or GKE, [install $[prodname] in API server mode](../../operations/install-apiserver.mdx#install-in-api-server-mode-v1-crds) instead.
+API server mode uses the `crd.projectcalico.org.v1` chart or the `v1_crd_projectcalico_org.yaml` manifest, and it doesn't need the MutatingAdmissionPolicy API.
+
+</If>
