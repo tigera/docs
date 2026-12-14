@@ -74,11 +74,13 @@ async function github(apiPath) {
   return res.json();
 }
 
-function fossaUrl(sha, suffix = '') {
+function fossaUrl(sha, prefix = 'api') {
   const locator = encodeURIComponent(`${FOSSA_PROJECT}$${sha}`);
-  return `https://app.fossa.com/api/revisions/${locator}${suffix}`;
+  return `https://app.fossa.com/${prefix}/revisions/${locator}`;
 }
 
+// The revision endpoint returns 404 for a commit FOSSA never scanned. The FOSSA
+// CLI uses the same endpoint.
 async function fossaHasScan(sha) {
   const res = await fetch(fossaUrl(sha), { headers: { Authorization: `Bearer ${fossaKey}` } });
   if (res.status === 404) return false;
@@ -88,7 +90,7 @@ async function fossaHasScan(sha) {
 }
 
 async function fossaReport(sha) {
-  const res = await fetch(fossaUrl(sha, '/attribution/full/HTML'), {
+  const res = await fetch(`${fossaUrl(sha, 'api/v2')}/attribution/full/HTML`, {
     headers: { Authorization: `Bearer ${fossaKey}` },
     signal: AbortSignal.timeout(10 * 60 * 1000),
   });
