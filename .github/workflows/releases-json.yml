@@ -1,0 +1,33 @@
+name: Check releases.json
+
+on:
+  pull_request:
+    paths:
+      - '**/releases.json'
+      - 'scripts/versions/**'
+      - 'scripts/check-image-namespaces.sh'
+      - '.github/workflows/releases-json.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check image names
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/versions/go.mod
+          cache-dependency-path: scripts/versions/go.sum
+
+      - name: Test the versions generator
+        working-directory: scripts/versions
+        run: go test -v ./...
+
+      - name: Check that every image has a namespace
+        run: scripts/check-image-namespaces.sh
