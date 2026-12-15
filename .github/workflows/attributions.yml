@@ -36,9 +36,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      # Pinned to commit SHAs: this job holds a FOSSA key and write access.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '22'
 
@@ -71,16 +72,33 @@ jobs:
         run: |
           # Versions whose report changed, for example "3.32 3.33".
           VERSIONS=$(git status --porcelain -- static/calico | sed -E 's#.*static/calico/([^/]+)/.*#\1#' | sort -uV | tr '\n' ' ')
+          # Only match a PR from this repository's own branch, opened by the bot.
+          # A fork can use the same branch name.
+          NUM=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${BOT_BRANCH}" \
+            --jq '[.[] | select(.user.login == "github-actions[bot]")][0].number // empty')
+          # If the open bot PR already has reports built from the same commits,
+          # skip the push. Each download stamps a new date, so a push would make
+          # a new commit with no real change.
+          revision() { perl -0ne 'print $1 if /Revision[\s\S]{0,500}?\b([0-9a-f]{40})\b/'; }
+          if [ -n "$NUM" ] && git fetch -q origin "$BOT_BRANCH"; then
+            same=true
+            for v in $VERSIONS; do
+              f="static/calico/$v/licenses/third-party-attributions.html"
+              new=$(revision < "$f")
+              old=$(git show "FETCH_HEAD:$f" 2>/dev/null | revision)
+              [ "$new" = "$old" ] || same=false
+            done
+            if [ "$same" = true ]; then
+              echo "PR #$NUM already has these reports. Nothing to push."
+              exit 0
+            fi
+          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$BOT_BRANCH"
           git add static/calico
           git commit -q -m "$PR_TITLE"
           git push --force origin "$BOT_BRANCH"
-          # Only match a PR from this repository's own branch, opened by the bot.
-          # A fork can use the same branch name.
-          NUM=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=${GITHUB_REPOSITORY_OWNER}:${BOT_BRANCH}" \
-            --jq '[.[] | select(.user.login == "github-actions[bot]")][0].number // empty')
           if [ -z "$NUM" ]; then
             URL=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BOT_BRANCH" \
               --title "$PR_TITLE" --body "Updates the third-party attribution reports.")
@@ -110,14 +128,9 @@ jobs:
             echo ""
             cat "$SUMMARY"
             echo ""
-            echo "If a dependency file changed after the newest FOSSA scan, the release tag needs its own scan."
-            echo "On a checkout of the tag, run:"
-            echo ""
-            echo '```'
-            echo "fossa analyze --static-only-analysis --project 'git@github.com:projectcalico/calico.git' --revision <tag commit> --branch release-v<X.Y>"
-            echo '```'
-            echo ""
-            echo "The project name must match exactly, or the workflow won't find the scan. Then run the workflow again."
+            echo "Ask Delivery Engineering to check the release's attribution report."
+            echo "The release copy comes from the hashrelease RC scan, so don't run a one-off FOSSA scan to fix this."
+            echo "When the right scan is in FOSSA, run the workflow again."
             echo ""
             echo "Run: ${RUN_URL}"
           } > issue-body.md
