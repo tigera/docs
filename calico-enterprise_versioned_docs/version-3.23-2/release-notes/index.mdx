@@ -618,3 +618,31 @@ November 27, 2026
 * Security fixes. {/* #15591 #15600 */}
 
 To update an existing installation of Calico Enterprise 3.23, see [Install a patch release](../getting-started/manifest-archive.mdx).
+
+### Calico Enterprise 3.23.6 bug fix release
+
+December 15, 2026
+
+#### Upgrade notes
+
+* Federated services: kube-controllers now reconciles federated endpoints every 5 minutes by default on every cluster. Before this release, the default applied only when the KubeControllersConfiguration resource had a `federatedServices` block, so clusters without that block never ran the periodic reconcile. {/* #16084 */}
+* Federated services: if kube-controllers starts while a remote cluster is unreachable, it now removes that cluster's addresses from federated endpoints straight away. The addresses return when the remote cluster can be reached again. {/* #16084 */}
+
+#### Enhancements
+
+* Added the `remote_cluster_last_update_timestamp_seconds` metric to kube-controllers and Typha. It shows when each remote cluster last sent data, so you can spot a remote cluster connection that has gone quiet. {/* #16084 */}
+* The $[prodname] add-on for vSphere Kubernetes Service (VKS) is now published as a Helm-based add-on, made up of an add-on Helm chart and its Supervisor Service bundle, instead of Carvel packages. {/* #15423 */}
+
+#### Bug fixes
+
+* Fixed federated endpoints keeping stale addresses after kube-controllers restarted. kube-controllers now corrects them when it starts. {/* #16084 */}
+* Fixed two pods getting the same IP address when kubelet rebuilt a pod's sandbox and the CNI plugin failed partway through reusing the pod's existing addresses. {/* #15849 */}
+* Fixed deleting a pod that used an egress gateway policy with a single-IP (/32) destination also deleting the conntrack entries of every other pod on the node to that destination, which stalled their connections. {/* #15747 */}
+* Fixed Felix reprogramming every IPv6 workload and WireGuard route on each route refresh, which could overrun its netlink socket on nodes with many IPv6 routes. {/* #15749 */}
+* Fixed selector-based policy glitching in the eBPF dataplane when IP set IDs changed across Felix restarts. {/* #16038 */}
+* Fixed BGP peers not being detected as directly connected for IPv4 on dual-stack nodes, which stopped `failureDetectionMode: BFDIfDirectlyConnected` and `birdGatewayMode: DirectIfDirectlyConnected` from taking effect for IPv4 peers. {/* #15875 */}
+* Fixed calico-apiserver restarting, and the `projectcalico.org/v3` API becoming briefly unavailable, whenever the `extension-apiserver-authentication` ConfigMap in `kube-system` changed, for example when an EKS control plane replaced instances or rotated CAs. {/* #15653 */}
+* Fixed kube-controllers logging `unexpected type for AllocationBlock value: <nil>` at error level each time an IPAM block was deleted. {/* #15853 */}
+* Security fixes. {/* #15891 #16034 #16063 #16102 #16145 operator #5426 #5431 #5435 */}
+
+To update an existing installation of Calico Enterprise 3.23, see [Install a patch release](../getting-started/manifest-archive.mdx).
