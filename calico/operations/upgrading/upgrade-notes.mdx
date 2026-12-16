@@ -10,6 +10,98 @@ Review this page before you upgrade.
 It lists the changes that alter behavior you may depend on, and says who each one affects and what to do about it.
 A note applies to every upgrade to $[version] unless it says otherwise.
 
+{/* 3.34 · calico#14465 */}
+
+## Kubernetes 1.34 or later is required
+
+This affects you if your cluster runs Kubernetes 1.33 or earlier.
+
+$[prodname] now requires Kubernetes 1.34 or later.
+On earlier versions, the $[prodname] CRDs fail to install.
+
+1. **Before you upgrade**, upgrade Kubernetes to 1.34 or later.
+2. Upgrade $[prodname].
+
+{/* 3.34 · calico#14465 */}
+
+## Named ports in policy rules are limited to 15 characters
+
+This affects you if a policy rule names a port with more than 15 characters in its `ports` or `notPorts`.
+
+Named ports in policy rules are now limited to 15 characters, which is the limit for Kubernetes port names.
+A longer name never matched any endpoint, so no working rule is lost.
+After the upgrade, Felix ignores any policy that contains a longer name, so the rest of that policy stops working too.
+The CRDs also reject descending port ranges, such as `9000:8000`, in policy rules and in the `kubeNodePortRanges` field of `FelixConfiguration`.
+Each `kubeNodePortRanges` entry is limited to 11 characters, which fits `65535:65535`.
+
+1. **Before you upgrade**, check the named ports in every network policy, global network policy, staged policy, and profile.
+2. Remove or rename any named port that is longer than 15 characters.
+3. Upgrade $[prodname].
+
+{/* 3.34 · calico#13757 */}
+
+## The operator image moves to calico/operator
+
+This affects you if you mirror $[prodname] images into a private registry, pin the operator image, or upgrade with Helm.
+
+The operator image is now `quay.io/calico/operator`, not `quay.io/tigera/operator`.
+In the Helm chart, the defaults are now `tigeraOperator.image: operator` and `tigeraOperator.registry: quay.io/calico`.
+The chart pulls the operator from `<registry>/<image>:<version>`.
+If your values set any of these fields, your value replaces the new default, so the path can point at an image that does not exist.
+`helm upgrade --reuse-values` also keeps the defaults of the chart you installed before, so the upgrade runs the old operator image, or an operator that cannot start.
+
+1. **Before you upgrade**, if you use a private registry, mirror `calico/operator` into it.
+2. Update any image pins, digests, or scanner configuration that name `tigera/operator`.
+3. If your Helm values set `tigeraOperator.image`, `tigeraOperator.registry`, or `tigeraOperator.version`, update them so that they point at the $[version] operator image, or remove them.
+4. Upgrade $[prodname].
+   If you use Helm, do not use `--reuse-values`.
+   Pass your values file with `-f` instead, or use `--reset-then-reuse-values`.
+
+{/* 3.34 · calico#14027 */}
+
+## The operator no longer tolerates every taint
+
+This affects you if the `tigera-operator` pod must run on nodes that have taints of your own.
+
+The operator used to tolerate every `NoSchedule` and `NoExecute` taint, so it could be scheduled on a cordoned node.
+It now tolerates only the taints it needs to start before the network is up, such as the control-plane and not-ready taints.
+It is no longer scheduled on cordoned nodes, or on nodes with other taints.
+
+1. **Before you upgrade**, if the operator must run on nodes with other taints, add tolerations for them to the Helm chart's `tolerations` value.
+   Your list replaces the default list instead of adding to it, so copy the defaults from the chart's `values.yaml` into your list first.
+2. Upgrade $[prodname].
+
+{/* 3.34 · calico#14271 */}
+
+## Endpoints lose the labels of a profile that fails validation
+
+This affects you if you create profiles yourself, for example to give endpoints labels that your policies select.
+
+Felix now treats a profile that fails validation as missing.
+Endpoints that use the profile get default-drop rules and lose the labels it applies.
+Policies that select those labels stop matching, which can cut traffic to and from those endpoints, including host traffic.
+A profile rule's `ipVersion` must now be 4 or 6.
+
+1. **Before you upgrade**, search the Felix logs on each node for `Validation failed; treating as missing` with a key that starts with `Profile(`.
+   Felix logs this for each profile that fails validation.
+2. Fix each profile that Felix reports so that it passes validation.
+3. Upgrade $[prodname].
+
+{/* 3.34 · calico#13982 */}
+
+## eBPF data plane requires kernel 5.17 or RHEL 9
+
+This affects you if you run the eBPF data plane on nodes with a Linux kernel earlier than 5.17, or on RHEL earlier than 9.
+It matters most if you use IPIP.
+
+On a kernel whose IPIP device is not a layer 3 device, Felix no longer attaches eBPF programs to the IPIP device, and the node reports not ready.
+That covers kernels earlier than 5.14, and RHEL kernels earlier than 4.18.0-330.
+
+1. **Before you upgrade**, check the kernel on every node that runs the eBPF data plane with `uname -r`.
+2. On each node that is too old, upgrade the kernel.
+   If you can't, switch from IPIP to VXLAN, or move the cluster to the standard data plane.
+3. Upgrade $[prodname].
+
 {/* 3.33 · calico#12225 */}
 
 ## Calico ships as a single image
@@ -95,6 +187,9 @@ Instead of degrading, $[prodname] now reports a clear health message and does no
 2. Upgrade nodes that are too old, or move them to the standard data plane.
 3. Upgrade $[prodname].
 
+From 3.34 the eBPF data plane needs a newer kernel.
+See [eBPF data plane requires kernel 5.17 or RHEL 9](#ebpf-data-plane-requires-kernel-517-or-rhel-9).
+
 Some kernels inside the supported range have known problems in this release. Check the known issues in the [release notes](../../release-notes/index.mdx) before you plan the upgrade.
 
 {/* 3.33 · calico#13576 */}
@@ -155,7 +250,8 @@ No action is required. This note is here because the default changed, not becaus
 An upgrade never switches an existing cluster between the aggregation API server and native v3 CRDs.
 The operator selects the mode from the CRDs already present.
 What changed is the default for a brand new install, which is now v3 CRD mode.
-On Kubernetes 1.35 that mode also needs the `MutatingAdmissionPolicy` feature gate enabled on the API server, because the beta API exists there but is not on by default.
+On Kubernetes 1.34 and 1.35 that mode also needs the beta MutatingAdmissionPolicy API, which is not on by default.
+To turn it on, start the API server with `--feature-gates=MutatingAdmissionPolicy=true` and `--runtime-config=admissionregistration.k8s.io/v1beta1=true`.
 From 1.36 the feature is generally available and enabled for you.
 
 1. Upgrade $[prodname]. Your cluster keeps the mechanism it already uses.
@@ -228,7 +324,8 @@ $[prodname] does not enforce them from 3.32 onward, so they stop taking effect s
 
 ## OpenStack policy names change in the etcd datastore
 
-This affects you if you are upgrading from 3.31 and run $[prodname] for OpenStack on the etcd datastore. If you are already on 3.32 this has happened.
+This affects you if you run $[prodname] for OpenStack on the etcd datastore, and you are upgrading from 3.31, or a `calicoctl` from 3.29.4 through 3.31.x has written policy since your upgrade.
+If you are already on 3.32 and use only `calicoctl` 3.32 or later, this has happened.
 
 In 3.32 the naming convention for stored policies changed: policies in the default tier are stored under their plain name, where 3.29.4 through 3.31.x stored them under a tier-prefixed name.
 Kubernetes clusters migrate this automatically through kube-controllers.
@@ -236,6 +333,10 @@ OpenStack clusters do not run kube-controllers, so the migration has to be run o
 
 1. Upgrade $[prodname].
 2. Run the one-time migration described in [Migrating policy data](openstack-upgrade.mdx#migrating-policy-data-when-upgrading-from-earlier-than-v332).
+3. Use only `calicoctl` 3.32 or later from then on.
+   A `calicoctl` from 3.29.4 through 3.31.x writes policy under the tier-prefixed name again, which undoes the migration.
+   If one has written policy since, run the migration again.
+   It is safe to run more than once.
 
 {/* 3.34 · calico#14529, calico#14065 */}
 
