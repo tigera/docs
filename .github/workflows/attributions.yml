@@ -86,7 +86,14 @@ jobs:
               f="static/calico/$v/licenses/third-party-attributions.html"
               new=$(revision < "$f")
               old=$(git show "FETCH_HEAD:$f" 2>/dev/null | revision)
-              [ "$new" = "$old" ] || same=false
+              # If no revision is found, the report layout may have changed.
+              # Treat the report as changed, so the bot pushes it.
+              if [ -z "$new" ]; then
+                echo "::warning::No FOSSA revision found in $f. Pushing it anyway."
+                same=false
+              elif [ "$new" != "$old" ]; then
+                same=false
+              fi
             done
             if [ "$same" = true ]; then
               echo "PR #$NUM already has these reports. Nothing to push."
