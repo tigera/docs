@@ -1,8 +1,6 @@
 {/*
   User story
   As a cluster administrator, I want to see what changed in each Mylo release, so that I can plan upgrades.
-
-  Page plan: DOCS-3135.
   Mylo is released separately from Calico Enterprise. Add each new release at the top.
   Take the supported versions from compatibility.calicoEnterprise in the release's metadata.yaml.
   v1.0.0 is the first release, so it summarizes what the release includes. From v1.0.1 on, use the
@@ -18,7 +16,20 @@ The first general availability release of Mylo.
 It supports Calico Enterprise 3.22, 3.23, and 3.24.
 
 Mylo v1.0.0 replaces the early access releases, which used the name `calico-mcp`.
-If you installed an early access release, uninstall it before you install this one.
+If you installed an early access release, remove it before you install this one.
+Uninstalling its chart leaves some objects behind, including an `mcp-server` TigeraStatus that still reports the server as available.
+To remove everything, run:
+
+```bash
+helm uninstall calico-mcp-operator -n tigera-operator
+kubectl -n calico-system delete deployment,service,serviceaccount calico-mcp
+kubectl -n calico-system delete configmap calico-mcp-ca-bundle
+kubectl -n calico-system delete secret calico-mcp-tls
+kubectl -n tigera-operator delete secret calico-mcp-tls
+kubectl -n calico-system delete networkpolicy.projectcalico.org calico-system.calico-mcp
+kubectl -n tigera-elasticsearch delete networkpolicy.projectcalico.org calico-system.calico-mcp-linseed-access
+kubectl delete tigerastatus mcp-server
+```
 
 ### What's in this release
 
@@ -38,6 +49,7 @@ If you installed an early access release, uninstall it before you install this o
 - You provide the ingress and the certificate for the server's public DNS name.
 - You register Mylo with Dex by hand.
 - To query flow logs, users need `get` on `flows` in the `linseed.tigera.io` API group, which the built-in roles don't grant.
+  Without it, flow questions fail with `Unauthorized`, not with a permission error.
 - Previewing a policy change needs cluster-wide read access to policies and network sets, even for a change to a namespaced policy.
 - On Calico Enterprise 3.22, 3.23, and 3.24, Dex doesn't enforce PKCE.
 - The client binaries aren't code-signed.

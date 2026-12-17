@@ -4,12 +4,10 @@ import CodeBlock from '@theme/CodeBlock';
 {/*
   User story
   As a cluster administrator, I want to deploy Mylo and let users log in, so that engineers can use it.
-
-  Page plan: DOCS-3135.
 */}
 
 Install the Mylo MCP server in your cluster, make it reachable over HTTPS, and let users log in from their agents.
-When you finish, users can [connect their agents to Mylo](./connect).
+When you finish, give your users the server's URL, your Mylo DNS name followed by `/mcp`, such as `https://mylo.example.com/mcp`, so that they can [connect their agents to Mylo](./connect).
 
 ## Before you begin
 
@@ -47,7 +45,7 @@ The Mylo operator deploys the server in the `calico-system` namespace.
    On OpenShift, add `--set openshift=true`.
    If you copied the images to a private registry, add `--set tigeraOperator.repository=<private-registry>/tigera/mylo-operator`, where `<private-registry>` is the address of that registry.
    The chart pulls images with the `tigera-pull-secret` secret in the `tigera-operator` namespace.
-   To use a different secret, add `--set imagePullSecrets[0].name=<pull-secret-name>`, where `<pull-secret-name>` is the name of that secret in the `tigera-operator` namespace.
+   To use a different secret, add `--set 'imagePullSecrets[0].name=<pull-secret-name>'`, where `<pull-secret-name>` is the name of that secret in the `tigera-operator` namespace.
 
    The chart creates an MCPServer resource named `default`, which tells the Mylo operator to run the server.
    If your cluster already has an MCPServer resource, add `--set createMCPServer=false`, and then hand that resource to the Mylo operator:
@@ -109,6 +107,7 @@ A passthrough route doesn't work, because the server's certificate doesn't cover
    - Ingress to the controller's listener ports.
    - Egress to the `mylo` pods in `calico-system` on port 8443.
    - Egress to the `calico-manager` pods in `calico-system` on port 9443, for Dex login.
+     On Calico Enterprise 3.22, the web console runs as the `tigera-manager` pods in the `tigera-manager` namespace, so allow egress to those pods instead.
 
    Mylo's own policy already accepts traffic on port 8443.
 
@@ -190,7 +189,7 @@ Dex runs once you create an Authentication resource.
 
 1. Register Mylo as a Dex client:
 
-   {/* Remove this step once the Mylo operator registers the Dex client itself (CAL-538, calico-private#16222). */}
+   {/* Remove this step once the Mylo operator registers the Dex client itself. */}
 
    ```bash
    kubectl apply -f - <<EOF
