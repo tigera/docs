@@ -5,20 +5,22 @@
   Page plan: DOCS-3135.
 */}
 
-$[myloname] runs every tool as the user who signed in.
+$[myloname] runs every tool as the user who logged in.
 This page describes which identity that is, and which Kubernetes permissions each kind of question needs.
 
 ## Identity
 
-The user that signs in to $[myloname] through Dex is the same Kubernetes user that $[prodname] Manager sees.
-Role bindings for that user apply to both Manager and $[myloname].
+The user who logs in to $[myloname] through Dex is the same Kubernetes user that the $[prodname] web console sees.
+Role bindings for that user apply to both the web console and $[myloname].
 
 | Setting | Kubernetes username |
 | --- | --- |
-| `usernameClaim: email` in the `Authentication` resource | The user's email address. |
-| Any other claim, with no `usernamePrefix` | `https://<manager-domain>/dex#<name>`. Role bindings must use this form. |
+| `usernameClaim: email` in the Authentication resource | The user's email address. |
+| Any other claim, with no `usernamePrefix` | `https://<manager-domain>/dex#<claim-value>`. Role bindings must use this form. |
 
-The $[myloname] server impersonates the signed-in user, and it can impersonate only users and groups.
+In that form, `<manager-domain>` is the `managerDomain` value in the Authentication resource, and `<claim-value>` is the value of the user's claim.
+
+The $[myloname] server impersonates the logged-in user, and it can impersonate only users and groups.
 The following identities are refused:
 
 - Service accounts.
@@ -69,10 +71,11 @@ rules:
     verbs: ['get']
 ```
 
-Bind it to the user with a cluster role binding:
+Bind it to the user with a cluster role binding.
+Replace `<user-name>` with the user's Kubernetes username, as described in [Identity](#identity):
 
 ```bash
-kubectl create clusterrolebinding mylo-flow-logs-<user> --clusterrole=mylo-flow-logs --user=<username>
+kubectl create clusterrolebinding mylo-flow-logs-<user-name> --clusterrole=mylo-flow-logs --user=<user-name>
 ```
 
 A flow shows both of its ends, including the name of the policy that decided it, when the user can list either end.
