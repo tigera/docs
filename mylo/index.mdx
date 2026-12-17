@@ -1,3 +1,5 @@
+import mylo from './variables.js';
+
 {/*
   User story
   As a platform lead, I want to know what Mylo does, how it connects, and what it can touch, so that I can decide whether to install it.
@@ -5,56 +7,56 @@
   Page plan: DOCS-3135.
 */}
 
-$[myloname] gives your AI agents tools and guided workflows for $[prodname].
+Mylo gives your AI agents tools and guided workflows for Calico Enterprise.
 The agents you already use, such as GitHub Copilot in VS Code or Claude Code, can then diagnose and explain your cluster with data from it: policies, flow logs, routes, BGP state, IP pools, and pod logs.
 
-This page explains how $[myloname] works, what access it uses, and which $[prodname] versions it supports.
+This page explains how Mylo works, what access it uses, and which Calico Enterprise versions it supports.
 
-## Why use $[myloname]
+## Why use Mylo
 
-To diagnose a $[prodname] problem, you often have to compare several layers of state: Kubernetes resources, policies and tiers, the rules programmed on each node, routes, BGP sessions, and flow logs.
+To diagnose a Calico Enterprise problem, you often have to compare several layers of state: Kubernetes resources, policies and tiers, the rules programmed on each node, routes, BGP sessions, and flow logs.
 An experienced engineer knows which layer to check first.
 A general-purpose agent doesn't.
 With only `kubectl` and a shell, it tends to read too much, skip the data plane, and reach answers the evidence doesn't support.
 
-$[myloname] gives the agent two things:
+Mylo gives the agent two things:
 
 - Targeted tools that return structured data, such as the policies that apply to a pod, the rule that matched a packet, and the verdict on a flow.
 - Guided workflows, called skills, that tell the agent which tools to use, in what order, and how to weigh what they return.
 
-## How $[myloname] works
+## How Mylo works
 
-$[myloname] has two parts:
+Mylo has two parts:
 
-- **The $[myloname] server** runs in your cluster.
+- **The Mylo server** runs in your cluster.
   A cluster administrator installs it with a Helm chart.
   The chart runs a small operator of its own, which deploys the server in the `calico-system` namespace.
-- **The $[myloname] client** is a single binary on each user's workstation.
+- **The Mylo client** is a single binary on each user's workstation.
   The agent starts it, and it forwards each request over HTTPS to the server, through an ingress that you provide.
 
-Agents reach $[myloname] through its server for the [Model Context Protocol (MCP)](https://modelcontextprotocol.io), the open standard that agents use to call tools.
+Agents reach Mylo through its server for the [Model Context Protocol (MCP)](https://modelcontextprotocol.io), the open standard that agents use to call tools.
 You don't need to manage MCP yourself.
 
 ![Your agent starts the Mylo client on your workstation. The client sends requests over HTTPS through your ingress to the Mylo server, which runs each tool as you against the Kubernetes and Calico Enterprise APIs. To log in, the client opens a link in your browser, which logs in through Dex and your identity provider.](/img/calico-enterprise/mylo-architecture.svg)
 
-Users log in once in a browser, through the same Dex service and identity provider that the $[prodname] web console uses.
+Users log in once in a browser, through the same Dex service and identity provider that the Calico Enterprise web console uses.
 No kubeconfig file is needed on the workstation.
 
-## What access $[myloname] uses
+## What access Mylo uses
 
-$[myloname] runs every tool as the logged-in user.
+Mylo runs every tool as the logged-in user.
 The server impersonates that user, so each request has the same Kubernetes permissions as the user, and no more.
 If the user can't read something, the tool returns a permission error or a partial result with a warning.
 
 The tools that run through the server only read.
-They read through the Kubernetes and $[prodname] APIs, and through $[prodname]'s log services for flow logs and policy activity.
+They read through the Kubernetes and Calico Enterprise APIs, and through Calico Enterprise's log services for flow logs and policy activity.
 Node-level checks, such as BGP sessions, routes, and packet traces, run read-only commands inside the `calico-node` pods, so they need permission to exec into those pods.
 
-For the permissions each kind of question needs, see [$[myloname] permissions](./permissions).
+For the permissions each kind of question needs, see [Mylo permissions](./permissions).
 
-## What $[myloname] records
+## What Mylo records
 
-The $[myloname] server writes a log line, `mcp request`, for each tool call, prompt, or skill that an agent uses, before it runs.
+The Mylo server writes a log line, `mcp request`, for each tool call, prompt, or skill that an agent uses, before it runs.
 The line names the user and their groups, the tool, the agent's client, and the arguments of the call, cut to 1 KiB.
 
 The lines go to the logs of the `mylo` pods in the `calico-system` namespace, so anyone who can read those pod logs can read them.
@@ -69,35 +71,35 @@ The Kubernetes audit log also records each API request that a tool makes, under 
 
 ## Where your data goes
 
-$[myloname] returns tool results to your agent, inside your own environment.
+Mylo returns tool results to your agent, inside your own environment.
 Your agent then handles those results the way it handles any other data, under your agreement with the agent's provider.
-Before you use $[myloname] on a production cluster, check that your agent is approved to handle cluster data such as names, IP addresses, policies, and logs.
+Before you use Mylo on a production cluster, check that your agent is approved to handle cluster data such as names, IP addresses, policies, and logs.
 
-$[myloname] leaves out the contents of Kubernetes secrets, but it doesn't remove credentials from other data.
-Resource fields, environment variables, config maps, and pod logs can contain passwords and tokens, and $[myloname] passes them to your agent as they are.
-For example, the $[prodname] license key resource holds your license token, and some components log passwords when they start.
+Mylo leaves out the contents of Kubernetes secrets, but it doesn't remove credentials from other data.
+Resource fields, environment variables, config maps, and pod logs can contain passwords and tokens, and Mylo passes them to your agent as they are.
+For example, the Calico Enterprise license key resource holds your license token, and some components log passwords when they start.
 
-To answer product questions, $[myloname] also searches the $[prodname] documentation at `docs.tigera.io`.
+To answer product questions, Mylo also searches the Calico Enterprise documentation at `docs.tigera.io`.
 
 ## Supported versions
 
-$[myloname] is released separately from $[prodname], on its own version numbers, and has its own [release notes](./release-notes).
-$[myloname] $[myloRelease] supports $[prodname] $[myloCompat].
+Mylo is released separately from Calico Enterprise, on its own version numbers, and has its own [release notes](./release-notes).
+Mylo {mylo.release} supports Calico Enterprise {mylo.compat}.
 
-On these versions of $[prodname], the following limits apply:
+On these versions of Calico Enterprise, the following limits apply:
 
-- To query flow logs through $[myloname], users need the access described in [Flow logs](./permissions#flow-logs).
+- To query flow logs through Mylo, users need the access described in [Flow logs](./permissions#flow-logs).
 - Dex doesn't enforce PKCE or block out-of-band redirects.
-  Users must log in only from links that their own $[myloname] client opens.
+  Users must log in only from links that their own Mylo client opens.
 - You provide the ingress and the certificate for the server's public DNS name.
-  The $[myloname] operator issues the server's in-cluster certificate itself, and doesn't support the $[prodname] certificate management feature.
-- You register $[myloname] with Dex by hand.
+  The Mylo operator issues the server's in-cluster certificate itself, and doesn't support the Calico Enterprise certificate management feature.
+- You register Mylo with Dex by hand.
 - You install the server on a standalone or management cluster.
-  On a management cluster, $[myloname] can also read the flow logs of managed clusters.
+  On a management cluster, Mylo can also read the flow logs of managed clusters.
 
 
 ## Next steps
 
-- [Install the $[myloname] server](./install)
-- [Connect your agent to $[myloname]](./connect)
-- [$[myloname] tools and skills](./tools)
+- [Install the Mylo server](./install)
+- [Connect your agent to Mylo](./connect)
+- [Mylo tools and skills](./tools)
