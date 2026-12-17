@@ -1,12 +1,12 @@
 {/*
   User story
-  As a cluster administrator, I want to deploy Mylo and let users sign in, so that engineers can use it.
+  As a cluster administrator, I want to deploy Mylo and let users log in, so that engineers can use it.
 
   Page plan: DOCS-3135.
 */}
 
-Install the $[myloname] server in your cluster, make it reachable over HTTPS, and set up sign-in so that users can connect from their AI assistant.
-When you finish, users can [connect their AI assistant to $[myloname]](./connect).
+Install the $[myloname] server in your cluster, make it reachable over HTTPS, and let users log in from their agents.
+When you finish, users can [connect their agents to $[myloname]](./connect).
 
 ## Before you begin
 
@@ -26,7 +26,7 @@ When you finish, users can [connect their AI assistant to $[myloname]](./connect
 The Helm chart runs the $[myloname] operator in the `tigera-operator` namespace, beside your cluster's own operator.
 The $[myloname] operator deploys the server in the `calico-system` namespace.
 
-1. Sign in to `quay.io` with your Tigera credentials, so that Helm can pull the chart:
+1. Log in to `quay.io` with your Tigera credentials, so that Helm can pull the chart:
 
    ```bash
    helm registry login quay.io
@@ -44,12 +44,12 @@ The $[myloname] operator deploys the server in the `calico-system` namespace.
    ```
 
    On OpenShift, add `--set openshift=true`.
-   If you copied the images to a private registry, add `--set tigeraOperator.repository=<your-registry>/tigera/mylo-operator`.
+   If you copied the images to a private registry, add `--set tigeraOperator.repository=<private-registry>/tigera/mylo-operator`, where `<private-registry>` is the address of that registry.
    The chart pulls images with the `tigera-pull-secret` secret in the `tigera-operator` namespace.
-   To use a different secret, add `--set imagePullSecrets[0].name=<secret>`.
+   To use a different secret, add `--set imagePullSecrets[0].name=<pull-secret-name>`, where `<pull-secret-name>` is the name of that secret in the `tigera-operator` namespace.
 
-   The chart creates an `MCPServer` resource named `default`, which tells the $[myloname] operator to run the server.
-   If your cluster already has an `MCPServer` resource, add `--set createMCPServer=false`, and then hand that resource to the $[myloname] operator:
+   The chart creates an MCPServer resource named `default`, which tells the $[myloname] operator to run the server.
+   If your cluster already has an MCPServer resource, add `--set createMCPServer=false`, and then hand that resource to the $[myloname] operator:
 
    ```bash
    kubectl annotate mcpserver default operator.tigera.io/managed-by=mylo-operator
@@ -62,7 +62,7 @@ The $[myloname] operator deploys the server in the `calico-system` namespace.
    kubectl apply -f mylo.yaml
    ```
 
-   If your cluster already has the `MCPServer` custom resource definition, the first command reports `AlreadyExists`.
+   If your cluster already has the MCPServer custom resource definition, the first command reports `AlreadyExists`.
    You can ignore it.
 
 1. Wait until the server is ready:
@@ -73,8 +73,8 @@ The $[myloname] operator deploys the server in the `calico-system` namespace.
    ```
 
    The `mylo` deployment shows all replicas ready, and the `mylo` service listens on port 443.
-   The server reports its status only in the conditions of the `MCPServer` resource.
-   It doesn't add a `TigeraStatus`.
+   The server reports its status only in the conditions of the MCPServer resource.
+   It doesn't add a TigeraStatus.
 
 ## Expose the server through an ingress
 
@@ -89,25 +89,25 @@ A passthrough route doesn't work, because the server's certificate doesn't cover
    Configure it as follows:
 
    - Path: `/`.
-     Besides `/mcp`, the server serves the sign-in endpoints under `/.well-known/` and `/register`.
+     Besides `/mcp`, the server serves the login endpoints under `/.well-known/` and `/register`.
    - TLS: the certificate for your $[myloname] DNS name.
    - Backend: the `mylo` service in the `calico-system` namespace, port 443, over HTTPS.
    - Backend TLS: trust the certificate authority in the `mylo-ca-bundle` config map, and verify the hostname `mylo.calico-system.svc`.
-     With Gateway API, create a `BackendTLSPolicy` in the `calico-system` namespace that targets the `mylo` service.
-     Also create a `ReferenceGrant` in `calico-system` that lets your route refer to the `mylo` service.
+     With Gateway API, create a BackendTLSPolicy in the `calico-system` namespace that targets the `mylo` service.
+     Also create a ReferenceGrant in `calico-system` that lets your route refer to the `mylo` service.
      On OpenShift, use a route with `reencrypt` termination, and set its destination CA certificate to the contents of `mylo-ca-bundle`.
    - Proxy buffering: off, so that streamed responses reach the client.
    - Request timeout: 300 seconds, so that long-running tools can finish.
 
-   The `spec.ingressGateway` field of the `MCPServer` resource isn't supported when the $[myloname] operator runs the server.
+   The `spec.ingressGateway` field of the MCPServer resource isn't supported when the $[myloname] operator runs the server.
 
 1. If your cluster has a default-deny policy, allow traffic to and from your ingress controller's pods.
-   Without this policy, connections to $[myloname] and to Dex sign-in time out.
+   Without this policy, connections to $[myloname] and to Dex login time out.
    The policy must allow the following traffic:
 
    - Ingress to the controller's listener ports.
    - Egress to the `mylo` pods in `calico-system` on port 8443.
-   - Egress to the `calico-manager` pods in `calico-system` on port 9443, for Dex sign-in.
+   - Egress to the `calico-manager` pods in `calico-system` on port 9443, for Dex login.
 
    $[myloname]'s own policy already accepts traffic on port 8443.
 
@@ -150,10 +150,10 @@ A passthrough route doesn't work, because the server's certificate doesn't cover
 1. If your certificate comes from a private certificate authority, tell your users to trust that authority on their workstations.
    The $[myloname] client rejects certificates it doesn't trust.
 
-## Set up sign-in
+## Let users log in
 
-Users sign in to $[myloname] through Dex, the same sign-in service that $[prodname] Manager uses.
-Dex runs once you create an `Authentication` resource.
+Users log in to $[myloname] through Dex, the same login service that the $[prodname] web console uses.
+Dex runs once you create an Authentication resource.
 
 1. If you haven't already, connect $[prodname] to your identity provider.
    For the steps, see [Configure an external identity provider](../operations/cnx/configure-identity-provider).
@@ -162,7 +162,7 @@ Dex runs once you create an `Authentication` resource.
 
    ```bash
    kubectl -n tigera-operator create secret generic tigera-oidc-credentials \
-     --from-literal=clientID=<id> --from-literal=clientSecret=<secret>
+     --from-literal=clientID=<client-id> --from-literal=clientSecret=<client-secret>
    kubectl apply -f - <<EOF
    apiVersion: operator.tigera.io/v1
    kind: Authentication
@@ -176,14 +176,20 @@ Dex runs once you create an `Authentication` resource.
    EOF
    ```
 
+   Replace the following:
+
+   - `<client-id>` and `<client-secret>`: the client ID and secret that your identity provider issued for $[prodname].
+   - `<manager-domain>`: the domain name of the $[prodname] web console, such as `manager.example.com`.
+   - `<issuer-url>`: the issuer URL of your identity provider.
+
    Your identity provider must allow the redirect URI `https://<manager-domain>/dex/callback`.
 
 1. Wait until `kubectl get tigerastatus` shows every component as available.
-   The $[myloname] server restarts by itself and then accepts sign-in.
-
-{/* Remove this step once the Mylo operator registers the Dex client itself (CAL-538, calico-private#16222). */}
+   The $[myloname] server restarts by itself and then accepts logins.
 
 1. Register $[myloname] as a Dex client:
+
+   {/* Remove this step once the Mylo operator registers the Dex client itself (CAL-538, calico-private#16222). */}
 
    ```bash
    kubectl apply -f - <<EOF
@@ -198,16 +204,16 @@ Dex runs once you create an `Authentication` resource.
    EOF
    ```
 
-   Without this client, Dex rejects every sign-in with the error `Invalid client_id provided`.
+   Without this client, Dex rejects every login with the error `Invalid client_id provided`.
    Dex derives `metadata.name` from the client ID `mylo`, so don't change either value.
    You don't need to list redirect URIs.
-   Because the client is public, Dex accepts its sign-in callback on the user's own workstation.
+   Because the client is public, Dex accepts its login callback on the user's own workstation.
 
 :::warning
 
 On $[prodname] $[myloCompat], Dex doesn't enforce PKCE or block out-of-band redirects.
-A crafted sign-in link could let someone obtain a user's sign-in code.
-Tell your users to sign in only from links that their own $[myloname] client opens, and never to share a code that Dex shows them.
+A crafted login link could let someone obtain a user's login code.
+Tell your users to log in only from links that their own $[myloname] client opens, and never to share a code that Dex shows them.
 
 :::
 
@@ -218,7 +224,7 @@ Before you upgrade, check the [release notes](./release-notes) to confirm that t
 
 1. If you use a private registry, copy the new release's images to it.
 
-1. Upgrade the chart:
+1. Upgrade the chart, replacing `<new-release>` with the version of the new release:
 
    ```bash
    helm upgrade mylo $[myloChartOci] --version <new-release> -n tigera-operator --reset-values
@@ -228,7 +234,7 @@ Before you upgrade, check the [release notes](./release-notes) to confirm that t
    Pass the same `--set` options that you used to install the chart.
 
 1. Wait until the $[myloname] operator rolls out the new server.
-   The `MCPServer` resource stays ready during the upgrade, so check the server's image tag instead:
+   The MCPServer resource stays ready during the upgrade, so check the server's image tag instead:
 
    ```bash
    kubectl get deploy -n calico-system mylo -o jsonpath='{.spec.template.spec.containers[0].image}'
@@ -244,16 +250,16 @@ Before you upgrade, check the [release notes](./release-notes) to confirm that t
    helm uninstall mylo -n tigera-operator
    ```
 
-   This deletes the `MCPServer` resource that the chart created, and with it the server.
-   If you created the `MCPServer` resource yourself, delete it, or remove its `operator.tigera.io/managed-by` annotation, before you uninstall the chart.
+   This deletes the MCPServer resource that the chart created, and with it the server.
+   If you created the MCPServer resource yourself, delete it, or remove its `operator.tigera.io/managed-by` annotation, before you uninstall the chart.
 
-1. If the `MCPServer` custom resource definition still has the `unsupported.operator.tigera.io/ignore` annotation, remove it, so that your cluster's own operator manages the definition again:
+1. If the MCPServer custom resource definition still has the `unsupported.operator.tigera.io/ignore` annotation, remove it, so that your cluster's own operator manages the definition again:
 
    ```bash
    kubectl annotate crd mcpservers.operator.tigera.io unsupported.operator.tigera.io/ignore-
    ```
 
-1. Helm doesn't delete the `MCPServer` custom resource definition.
+1. Helm doesn't delete the MCPServer custom resource definition.
    If you don't plan to install $[myloname] again, delete it:
 
    ```bash
@@ -270,4 +276,4 @@ Before you upgrade, check the [release notes](./release-notes) to confirm that t
 
 ## Next steps
 
-- [Connect your AI assistant to $[myloname]](./connect)
+- [Connect your agent to $[myloname]](./connect)

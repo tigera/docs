@@ -5,9 +5,8 @@
   Page plan: DOCS-3135.
 */}
 
-$[myloname] is an AI assistant for $[prodname].
-It connects the AI assistant you already use, such as GitHub Copilot in VS Code or Claude Code, to your cluster.
-You ask a question in plain English, and $[myloname] answers with data from the cluster: policies, flow logs, routes, BGP state, IP pools, and pod logs.
+$[myloname] gives your AI agents tools and guided workflows for $[prodname].
+The agents you already use, such as GitHub Copilot in VS Code or Claude Code, can then diagnose and explain your cluster with data from it: policies, flow logs, routes, BGP state, IP pools, and pod logs.
 
 This page explains how $[myloname] works, what access it uses, and which $[prodname] versions it supports.
 
@@ -15,18 +14,15 @@ This page explains how $[myloname] works, what access it uses, and which $[prodn
 
 To diagnose a $[prodname] problem, you often have to compare several layers of state: Kubernetes resources, policies and tiers, the rules programmed on each node, routes, BGP sessions, and flow logs.
 An experienced engineer knows which layer to check first.
-A general-purpose AI assistant doesn't.
+A general-purpose agent doesn't.
 With only `kubectl` and a shell, it tends to read too much, skip the data plane, and reach answers the evidence doesn't support.
 
-$[myloname] gives the assistant two things:
+$[myloname] gives the agent two things:
 
 - Targeted tools that return structured data, such as the policies that apply to a pod, the rule that matched a packet, and the verdict on a flow.
-- Guided workflows, called skills, that tell the assistant which tools to use, in what order, and how to weigh what they return.
+- Guided workflows, called skills, that tell the agent which tools to use, in what order, and how to weigh what they return.
 
 ## How $[myloname] works
-
-$[myloname] uses the [Model Context Protocol (MCP)](https://modelcontextprotocol.io), an open standard that lets an AI assistant call external tools.
-MCP is how $[myloname] is delivered, not something you need to manage.
 
 $[myloname] has two parts:
 
@@ -34,21 +30,24 @@ $[myloname] has two parts:
   A cluster administrator installs it with a Helm chart.
   The chart runs a small operator of its own, which deploys the server in the `calico-system` namespace.
 - **The $[myloname] client** is a single binary on each user's workstation.
-  The AI assistant starts it, and it forwards each request over HTTPS to the server, through an ingress that you provide.
+  The agent starts it, and it forwards each request over HTTPS to the server, through an ingress that you provide.
+
+Agents reach $[myloname] through its server for the [Model Context Protocol (MCP)](https://modelcontextprotocol.io), the open standard that agents use to call tools.
+You don't need to manage MCP yourself.
 
 ```
-AI assistant ──stdio──> Mylo client ──HTTPS──> ingress ──> Mylo server in the cluster
+Your agent ────stdio──> Mylo client ──HTTPS──> ingress ──> Mylo server in the cluster
 (VS Code, Claude Code)  (workstation)                      (runs each tool as you)
                              │
-                      browser sign-in ──> Dex ──> your identity provider
+                      browser login ──> Dex ──> your identity provider
 ```
 
-Users sign in once in a browser, through the same Dex service and identity provider that $[prodname] Manager uses.
+Users log in once in a browser, through the same Dex service and identity provider that the $[prodname] web console uses.
 No kubeconfig file is needed on the workstation.
 
 ## What access $[myloname] uses
 
-$[myloname] runs every tool as the signed-in user.
+$[myloname] runs every tool as the logged-in user.
 The server impersonates that user, so each request has the same Kubernetes permissions as the user, and no more.
 If the user can't read something, the tool returns a permission error or a partial result with a warning.
 
@@ -60,12 +59,12 @@ For the permissions each kind of question needs, see [$[myloname] permissions](.
 
 ## Where your data goes
 
-$[myloname] returns cluster data to your AI assistant, which sends it to the assistant's model provider to produce an answer.
-What the provider does with that data depends on your agreement with that provider.
-Before you use $[myloname] on a production cluster, check that your assistant and provider are approved to handle cluster data such as names, IP addresses, policies, and logs.
+$[myloname] returns tool results to your agent, inside your own environment.
+Your agent then handles those results the way it handles any other data, under your agreement with the agent's provider.
+Before you use $[myloname] on a production cluster, check that your agent is approved to handle cluster data such as names, IP addresses, policies, and logs.
 
 $[myloname] leaves out the contents of Kubernetes secrets, but it doesn't remove credentials from other data.
-Resource fields, environment variables, config maps, and pod logs can contain passwords and tokens, and $[myloname] passes them to your assistant as they are.
+Resource fields, environment variables, config maps, and pod logs can contain passwords and tokens, and $[myloname] passes them to your agent as they are.
 For example, the $[prodname] license key resource holds your license token, and some components log passwords when they start.
 
 To answer product questions, $[myloname] also searches the $[prodname] documentation at `docs.tigera.io`.
@@ -79,7 +78,7 @@ On these versions of $[prodname], the following limits apply:
 
 - To query flow logs through $[myloname], users need the access described in [Flow logs](./permissions#flow-logs).
 - Dex doesn't enforce PKCE or block out-of-band redirects.
-  Users must sign in only from links that their own $[myloname] client opens.
+  Users must log in only from links that their own $[myloname] client opens.
 - You provide the ingress and the certificate for the server's public DNS name.
   The $[myloname] operator issues the server's in-cluster certificate itself, and doesn't support the $[prodname] certificate management feature.
 - You register $[myloname] with Dex by hand.
@@ -91,5 +90,5 @@ $[myloname] isn't available for Calico Cloud.
 ## Next steps
 
 - [Install the $[myloname] server](./install)
-- [Connect your AI assistant to $[myloname]](./connect)
+- [Connect your agent to $[myloname]](./connect)
 - [$[myloname] tools and skills](./tools)
