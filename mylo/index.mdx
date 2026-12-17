@@ -52,6 +52,21 @@ Node-level checks, such as BGP sessions, routes, and packet traces, run read-onl
 
 For the permissions each kind of question needs, see [$[myloname] permissions](./permissions).
 
+## What $[myloname] records
+
+The $[myloname] server writes a log line, `mcp request`, for each tool call, prompt, or skill that an agent uses, before it runs.
+The line names the user and their groups, the tool, the agent's client, and the arguments of the call, cut to 1 KiB.
+
+The lines go to the logs of the `mylo` pods in the `calico-system` namespace, so anyone who can read those pod logs can read them.
+Each pod logs only the requests that it served, so read the logs of every pod:
+
+```bash
+kubectl logs -n calico-system -l k8s-app=mylo --prefix | grep 'mcp request'
+```
+
+A pod's lines are lost when it restarts, unless a log collector keeps them.
+The Kubernetes audit log also records each API request that a tool makes, under the user's name.
+
 ## Where your data goes
 
 $[myloname] returns tool results to your agent, inside your own environment.
