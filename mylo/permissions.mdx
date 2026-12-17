@@ -1,8 +1,6 @@
 {/*
   User story
   As a cluster administrator, I want to know what permissions each kind of Mylo question needs, so that I can grant the narrowest role.
-
-  Page plan: DOCS-3135.
 */}
 
 Mylo runs every tool as the user who logged in.
@@ -48,6 +46,9 @@ To query flow logs through Mylo, a user needs `get` on `flows` in the `linseed.t
 The built-in roles, such as `view`, `tigera-ui-user`, and `tigera-network-admin`, don't grant it.
 The user also needs `list` on pods, network sets, global network sets, and host endpoints, cluster-wide.
 
+Without this access, flow questions fail with `[status 401] server error: Unauthorized`, not with a permission error.
+If a user sees `Unauthorized` on a flow question, check this access first.
+
 For example, this cluster role covers flow logs and policy activity:
 
 ```yaml
@@ -78,7 +79,35 @@ Replace `<user-name>` with the user's Kubernetes username, as described in [Iden
 kubectl create clusterrolebinding mylo-flow-logs-<user-name> --clusterrole=mylo-flow-logs --user=<user-name>
 ```
 
-A flow shows both of its ends, including the name of the policy that decided it, when the user can list either end.
+On Calico Enterprise 3.24, a flow shows both of its ends, including the name of the policy that decided it, when the user can list either end.
 This applies even when the user can't read the other end's namespace.
+On Calico Enterprise 3.22 and 3.23, the query fails unless the user can list pods, network sets, global network sets, and host endpoints in every namespace.
+
+### Flow logs from managed clusters
+
+On a management cluster, Mylo can also read the flow logs of managed clusters.
+For that, the user needs more access, or the whole query fails:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mylo-managed-flow-logs
+rules:
+  - apiGroups: ['linseed.tigera.io']
+    resources: ['flows-multi-cluster']
+    verbs: ['get']
+  - apiGroups: ['projectcalico.org']
+    resources: ['managedclusters']
+    resourceNames: ['<managed-cluster-name>']
+    verbs: ['get']
+  - apiGroups: ['lma.tigera.io']
+    resources: ['<managed-cluster-name>']
+    resourceNames: ['flows']
+    verbs: ['get']
+```
+
+Replace `<managed-cluster-name>` with the name of the managed cluster.
+Repeat the last two rules for each managed cluster the user asks about.
 
 Give each user the narrowest role that covers the questions they ask, for the namespaces and tiers they work with.
