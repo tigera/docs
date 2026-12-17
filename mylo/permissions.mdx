@@ -23,7 +23,6 @@ The following identities are refused:
 
 - Service accounts.
 - `system:` identities, such as the OpenShift `system:admin` user.
-- A kubeconfig that itself impersonates another user.
 
 ## Permissions by question
 
@@ -36,9 +35,47 @@ It never works around the missing permission.
 | Policies in a tier | Read access to that tier. | $[prodname] enforces access per tier. Policies in tiers the user can't read are left out. |
 | Pods, services, and endpoint slices, for policy chains, backends, and health | Read access to pods, services, endpoint slices, and namespaces in the namespaces you ask about. | The tools look up the workload before they evaluate policy. |
 | Pod logs | `get` on `pods/log`. | Reading logs is a separate permission in Kubernetes. |
-| Node-level checks: BGP sessions, tunnels, iptables or nftables rules, routes, and packet traces | `create` on `pods/exec` for the `calico-node` pods. | These tools run read-only commands inside `calico-node`. |
-| Flow logs and policy activity | Read access to the flow log and policy activity data. See [Configure RBAC for Elasticsearch logs](../observability/elastic/rbac-elasticsearch). | This data comes from $[prodname]'s log services, not from the Kubernetes API. |
+| Node-level checks: BGP sessions, tunnels, iptables or nftables rules, routes, and packet traces | `create` on `pods/exec` for the `calico-node` pods, and `list` on pods cluster-wide. | These tools find the `calico-node` pod across all namespaces, then run read-only commands inside it. |
+| Flow logs | The access in [Flow logs](#flow-logs). | Flow logs come from $[prodname]'s log service, not from the Kubernetes API. |
+| Policy activity, such as unused policies | `get` on `services/proxy` with the resource name `https:calico-api:8080`, cluster-wide. A role in `calico-system` isn't enough. | Policy activity comes from the $[prodname] API service. |
+| Previewing a policy change | `list` on global network policies, staged global network policies, network policies through their tiers, global network sets, and network sets, all cluster-wide, plus the access in [Flow logs](#flow-logs). | The preview replays traffic against every policy that could apply, even for a change to a namespaced policy. |
 
-On $[prodname] $[myloCompat], only users with cluster-wide read access can query flow logs through $[myloname].
+## Flow logs
 
-Give each user the narrowest role that covers the rows above, for the namespaces and tiers they work with.
+To query flow logs through $[myloname], a user needs `get` on `flows` in the `linseed.tigera.io` API group.
+The built-in roles, such as `view`, `tigera-ui-user`, and `tigera-network-admin`, don't grant it.
+The user also needs `list` on pods, network sets, global network sets, and host endpoints, cluster-wide.
+
+For example, this cluster role covers flow logs and policy activity:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mylo-flow-logs
+rules:
+  - apiGroups: ['linseed.tigera.io']
+    resources: ['flows']
+    verbs: ['get']
+  - apiGroups: ['']
+    resources: ['pods']
+    verbs: ['list']
+  - apiGroups: ['projectcalico.org']
+    resources: ['networksets', 'globalnetworksets', 'hostendpoints']
+    verbs: ['list']
+  - apiGroups: ['']
+    resources: ['services/proxy']
+    resourceNames: ['https:calico-api:8080']
+    verbs: ['get']
+```
+
+Bind it to the user with a cluster role binding:
+
+```bash
+kubectl create clusterrolebinding mylo-flow-logs-<user> --clusterrole=mylo-flow-logs --user=<username>
+```
+
+A flow shows both of its ends, including the name of the policy that decided it, when the user can list either end.
+This applies even when the user can't read the other end's namespace.
+
+Give each user the narrowest role that covers the questions they ask, for the namespaces and tiers they work with.
