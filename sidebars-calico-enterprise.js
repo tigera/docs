@@ -56,6 +56,7 @@ module.exports = {
             'getting-started/install-on-clusters/rancher-ui',
             'getting-started/install-on-clusters/tkg',
             'getting-started/install-on-clusters/vks',
+            'getting-started/install-on-clusters/canonical-k8s',
             'getting-started/install-on-clusters/charmed-k8s',
             {
               type: 'category',

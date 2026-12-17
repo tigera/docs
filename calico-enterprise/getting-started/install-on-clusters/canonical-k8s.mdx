@@ -1,0 +1,182 @@
+---
+description: Install Calico Enterprise on a Canonical Kubernetes cluster deployed with Juju.
+title: Canonical Kubernetes
+content_type: unclassified
+---
+
+# Install $[prodname] on Canonical Kubernetes
+
+This guide describes how to deploy a Canonical Kubernetes cluster with Juju and the `k8s` charm, and then install $[prodname] on it.
+Canonical Kubernetes is separate from [Charmed Kubernetes](charmed-k8s.mdx).
+
+## Before you begin
+
+**CNI support**
+
+- Calico CNI for networking with $[prodname] network policy
+
+**Required**
+
+- Your cluster meets the [system requirements](requirements.mdx)
+- A [compatible version of Canonical Kubernetes](../compatibility.mdx#canonical-kubernetes)
+- A [Tigera license key and credentials](calico-enterprise.mdx)
+- [Install kubectl](https://kubernetes.io/docs/tasks/tools/install-kubectl/) on your workstation
+- [Install Juju](https://documentation.ubuntu.com/juju/latest/howto/manage-juju/) on your workstation, with a credential for your cloud
+
+## Deploy Canonical Kubernetes without its built-in network
+
+Canonical Kubernetes installs its own CNI by default.
+Deploy it with that network disabled so that $[prodname] provides the CNI.
+
+1. Create a controller and a model:
+
+   ```bash
+   juju bootstrap <cloud>/<region> <controller-name> --credential <credential-name>
+   juju add-model <model-name>
+   ```
+
+1. Deploy the control plane with its network disabled, and set the pod CIDR:
+
+   ```bash
+   juju deploy k8s --channel=1.36/stable --base ubuntu@24.04 \
+     --config network-enabled=false \
+     --config bootstrap-pod-cidr=10.1.0.0/16
+   ```
+
+1. Deploy the worker nodes and connect them to the control plane:
+
+   ```bash
+   juju deploy k8s-worker --channel=1.36/stable --base ubuntu@24.04 -n 3
+   juju integrate k8s k8s-worker:cluster
+   juju integrate k8s k8s-worker:containerd
+   juju integrate k8s k8s-worker:cos-tokens
+   ```
+
+1. Allow access to the Kubernetes API server from your workstation:
+
+   ```bash
+   juju expose k8s
+   ```
+
+1. Wait until all units are active:
+
+   ```bash
+   juju status --watch 10s
+   ```
+
+1. Get the kubeconfig:
+
+   ```bash
+   juju run k8s/0 get-kubeconfig
+   ```
+
+   Save the `kubeconfig` value from the output to a file, and set `KUBECONFIG` to that file.
+
+## Install $[prodname]
+
+1. Create a storage class for $[prodname] log storage.
+   This example uses the local storage provisioner that Canonical Kubernetes enables by default.
+
+   ```bash
+   kubectl apply -f - <<EOT
+   apiVersion: storage.k8s.io/v1
+   kind: StorageClass
+   metadata:
+     name: tigera-elasticsearch
+   provisioner: rawfile.csi.openebs.io
+   reclaimPolicy: Retain
+   volumeBindingMode: WaitForFirstConsumer
+   allowVolumeExpansion: false
+   EOT
+   ```
+
+   For other options, see [Configure storage for $[prodname]](../../operations/logstorage/create-storage.mdx).
+
+1. Install the Tigera Operator and custom resource definitions:
+
+   ```bash
+   kubectl create -f $[filesUrl]/manifests/v1_crd_projectcalico_org.yaml
+   kubectl create -f $[filesUrl]/manifests/tigera-operator.yaml
+   ```
+
+1. Install the Prometheus operator and related custom resource definitions:
+
+   ```bash
+   kubectl create -f $[filesUrl]/manifests/tigera-prometheus-operator.yaml
+   ```
+
+1. Install your pull secret:
+
+   ```bash
+   kubectl create secret generic tigera-pull-secret \
+     --type=kubernetes.io/dockerconfigjson -n tigera-operator \
+     --from-file=.dockerconfigjson=<path/to/pull/secret>
+   ```
+
+1. Download the Tigera custom resources:
+
+   ```bash
+   curl -O -L $[filesUrl]/manifests/custom-resources.yaml
+   ```
+
+1. In `custom-resources.yaml`, set the IP pool in the `Installation` resource to the `bootstrap-pod-cidr` you deployed with:
+
+   ```yaml
+   spec:
+     calicoNetwork:
+       ipPools:
+         - cidr: 10.1.0.0/16
+           encapsulation: VXLAN
+           natOutgoing: Enabled
+   ```
+
+1. Install the Tigera custom resources:
+
+   ```bash
+   kubectl create -f custom-resources.yaml
+   ```
+
+1. Wait until the `apiserver` shows a status of `Available`:
+
+   ```bash
+   watch kubectl get tigerastatus
+   ```
+
+1. Install the $[prodname] license provided to you by Tigera:
+
+   ```bash
+   kubectl create -f </path/to/license.yaml>
+   ```
+
+1. Add the Canonical Kubernetes DNS service to the trusted DNS servers.
+
+   Canonical Kubernetes names its DNS service `kube-system/coredns`, but $[prodname] trusts `kube-dns` by default.
+   Without this step, DNS policy, domain-based threat feeds and DNS logs do not work.
+
+   ```bash
+   kubectl patch felixconfiguration default --type=merge \
+     -p '{"spec":{"dnsTrustedServers":["k8s-service:kube-system/coredns"]}}'
+   ```
+
+   :::note
+   This command replaces the whole `dnsTrustedServers` list.
+   If you have already set trusted DNS servers, include them in the list too.
+   For more information, see [`dnsTrustedServers`](../../reference/component-resources/node/felix/configuration.mdx).
+   :::
+
+1. Monitor progress until all components show a status of `Available`:
+
+   ```bash
+   watch kubectl get tigerastatus
+   ```
+
+## Next steps
+
+- [Configure access to the $[prodname] web console](../../operations/cnx/access-the-manager.mdx)
+- [Get started with $[prodname] network policy](../../network-policy/beginners/calico-network-policy.mdx)
+- [Use domain names in policy](../../network-policy/domain-based-policy.mdx)
+
+**Additional resources**
+
+- [Canonical Kubernetes documentation](https://documentation.ubuntu.com/canonical-kubernetes/latest/)
+- [Juju documentation](https://documentation.ubuntu.com/juju/latest/)
