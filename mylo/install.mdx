@@ -93,7 +93,8 @@ A passthrough route doesn't work, because the server's certificate doesn't cover
    - TLS: the certificate for your $[myloname] DNS name.
    - Backend: the `mylo` service in the `calico-system` namespace, port 443, over HTTPS.
    - Backend TLS: trust the certificate authority in the `mylo-ca-bundle` config map, and verify the hostname `mylo.calico-system.svc`.
-     With Gateway API, use a `BackendTLSPolicy`.
+     With Gateway API, create a `BackendTLSPolicy` in the `calico-system` namespace that targets the `mylo` service.
+     Also create a `ReferenceGrant` in `calico-system` that lets your route refer to the `mylo` service.
      On OpenShift, use a route with `reencrypt` termination, and set its destination CA certificate to the contents of `mylo-ca-bundle`.
    - Proxy buffering: off, so that streamed responses reach the client.
    - Request timeout: 300 seconds, so that long-running tools can finish.
@@ -203,7 +204,15 @@ Before you upgrade, check the [release notes](./release-notes) to confirm that t
 
    With `--reset-values`, Helm starts from the new chart's defaults.
    Pass the same `--set` options that you used to install the chart.
-   The $[myloname] operator then rolls out the new server.
+
+1. Wait until the $[myloname] operator rolls out the new server.
+   The `MCPServer` resource stays ready during the upgrade, so check the server's image tag instead:
+
+   ```bash
+   kubectl get deploy -n calico-system mylo -o jsonpath='{.spec.template.spec.containers[0].image}'
+   ```
+
+   The tag matches the new release.
 
 ## Uninstall $[myloname]
 
