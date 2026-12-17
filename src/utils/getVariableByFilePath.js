@@ -28,8 +28,6 @@ async function getContextVariables(file) {
 
   if (pathToVersionedDocsRoot) {
     return import(path.resolve(`${pathToVersionedDocsRoot[0]}variables.js`));
-  } else if (posixFriendlyPath.includes(`${rootDir}/mylo/`)) {
-    return import(path.resolve(`${rootDir}/mylo/variables.js`));
   } else if (posixFriendlyPath.includes(`${rootDir}/calico/`)) {
     return import(path.resolve(`${rootDir}/calico/variables.js`));
   } else if (posixFriendlyPath.includes(`${rootDir}/calico-cloud/`)) {

@@ -570,7 +570,6 @@ export default async function createAsyncConfig() {
         },
       ],
       './src/plugins/docusaurus-plugin-feature-status',
-      ['./src/plugins/docusaurus-plugin-mylo', { beforeDefaultRemarkPlugins: [variablesPlugin] }],
       [
         './src/plugins/docusaurus-plugin-llms-txt',
         {
