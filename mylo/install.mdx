@@ -181,6 +181,28 @@ Dex runs once you create an `Authentication` resource.
 1. Wait until `kubectl get tigerastatus` shows every component as available.
    The $[myloname] server restarts by itself and then accepts sign-in.
 
+{/* Remove this step once the Mylo operator registers the Dex client itself (CAL-538, calico-private#16222). */}
+
+1. Register $[myloname] as a Dex client:
+
+   ```bash
+   kubectl apply -f - <<EOF
+   apiVersion: dex.coreos.com/v1
+   kind: OAuth2Client
+   metadata:
+     name: nv4wy36l6koojbbcemsq
+     namespace: tigera-dex
+   id: mylo
+   name: Mylo
+   public: true
+   EOF
+   ```
+
+   Without this client, Dex rejects every sign-in with the error `Invalid client_id provided`.
+   Dex derives `metadata.name` from the client ID `mylo`, so don't change either value.
+   You don't need to list redirect URIs.
+   Because the client is public, Dex accepts its sign-in callback on the user's own workstation.
+
 :::warning
 
 On $[prodname] $[myloCompat], Dex doesn't enforce PKCE or block out-of-band redirects.
@@ -239,6 +261,12 @@ Before you upgrade, check the [release notes](./release-notes) to confirm that t
    ```
 
 1. Delete the ingress or route, and any policy, that you created for $[myloname].
+
+1. Delete the Dex client:
+
+   ```bash
+   kubectl -n tigera-dex delete oauth2client nv4wy36l6koojbbcemsq
+   ```
 
 ## Next steps
 
