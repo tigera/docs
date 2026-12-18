@@ -50,6 +50,9 @@ test('Crawl the docs and execute tests', async () => {
     'http://localhost:4242/calico/3.25/reference/legal/node',
   ];
   const skipList = [
+    // Live once the Mylo pages publish. The breadcrumb metadata on each Mylo page links to the
+    // live category page, which doesn't exist until then.
+    'https://docs.tigera.io/calico-enterprise/latest/mylo/',
     /^https?:\/\/([\w-]+\.)?example\.com/,
     /^https:\/\/kubernetes\.io\/docs\/reference\/generated\/kubernetes-api\/v1\.18/i,
     /^https:\/\/v1-(15|16|17|18)\.docs\.kubernetes\.io\/docs\/reference\/generated\/kubernetes-api\/v1\.(15|16|17|18)/i,
