@@ -91,6 +91,17 @@ If you're upgrading from Calico Cloud 19, the Packet Capture features will remai
 
 :::
 
+### Optional parameter for triggering a reinstall
+
+The following parameter lets you force Calico Cloud to install again on a cluster that is already connected.
+You only need it if you want to trigger a reinstall without changing any other parameters or values.
+
+| Parameter | Value | Example | Description |
+| -- | -- | -- | -- |
+| `installer.resourceVersion` | string | `"2026-12-18"` | An arbitrary value. Changing it triggers a reinstall. |
+
+For details, see [Trigger a reinstall](#trigger-a-reinstall).
+
 ### Optional parameters for pod scheduling and resource management
 
 For many Calico Cloud components, you can specify node selectors, tolerations, and resource requests and limits.
@@ -185,6 +196,67 @@ These commands can be added to any automated workflow.
    --namespace calico-cloud \
    -f <custom-values>.yaml
    ```
+
+## Trigger a reinstall
+
+Sometimes you need Calico Cloud to run its installation again on a cluster that is already connected.
+For example, you may want to restore in-cluster resources that were changed or removed outside of Calico Cloud.
+
+In the web console, you do this with **Actions** > **Reinstall** on the **Managed Clusters** page.
+In an automated workflow, you do it by changing the value of `installer.resourceVersion` and running `helm upgrade` again.
+
+The value itself has no meaning to Calico Cloud.
+The only thing that matters is that it differs from the value used for the previous installation.
+A day timestamp such as `"2026-12-18"` is a simple choice: it is easy to generate in a pipeline and easy to read later.
+If your workflow might reinstall the same cluster more than once in a day, include the time as well, for example `"2026-12-18T14-30-00"`.
+
+:::tip
+
+You only need to change `installer.resourceVersion` when nothing else in your installation has changed.
+Changing `installer.calicoCloudVersion`, `installer.registry`, `installer.imagePath`, or any value under `installer.components` already triggers a reinstall on its own.
+
+:::
+
+***Prerequisites***
+
+* The cluster is already connected to Calico Cloud using the Helm chart.
+* You have the `values.yaml` file and the client credentials you used to connect the cluster.
+
+1. Set `installer.resourceVersion` to a new value in your `<custom-values>.yaml` file.
+
+   ```yaml title="Example from values.yaml file with a day timestamp"
+   installer:
+     clusterName: example-cluster
+     calicoCloudVersion: $[cloudUserVersion]
+     resourceVersion: "2026-12-18"
+   ```
+
+1. Run the same `helm upgrade` command you use to install.
+
+   ```bash
+   helm upgrade --install calico-cloud calico-cloud/calico-cloud \
+   --namespace calico-cloud \
+   -f <custom-values>.yaml
+   ```
+
+   Alternatively, you can generate the value in your workflow instead of editing the file:
+
+   ```bash
+   helm upgrade --install calico-cloud calico-cloud/calico-cloud \
+   --namespace calico-cloud \
+   -f <custom-values>.yaml \
+   --set installer.resourceVersion="$(date +%Y-%m-%d)"
+   ```
+
+1. Monitor the reinstall from the cluster.
+
+   ```bash
+   kubectl get installers.operator.calicocloud.io default \
+   --namespace calico-cloud \
+   -o jsonpath='{.status.state}{"\n"}{.status.resourceVersion}{"\n"}'
+   ```
+
+   When the reinstall is complete, `status.state` is `done` and `status.resourceVersion` matches the value you set.
 
 ## Additional resources
 
