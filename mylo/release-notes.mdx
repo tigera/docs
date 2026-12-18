@@ -50,9 +50,14 @@ kubectl delete tigerastatus mcp-server
 ### Limitations
 
 - You provide the ingress and the certificate for the server's public DNS name.
-- You register Mylo with Dex by hand.
 - To query flow logs, users need `get` on `flows` in the `linseed.tigera.io` API group, which the built-in roles don't grant.
-  Without it, flow questions fail with `Unauthorized`, not with a permission error.
 - Previewing a policy change needs cluster-wide read access to policies and network sets, even for a change to a namespaced policy.
 - On Calico Enterprise 3.22, 3.23, and 3.24, Dex doesn't enforce PKCE.
 - The client binaries aren't code-signed.
+- The Mylo MCP server logs each request, but not what the tool returned.
+- Some agents ignore changes to the list of tools, so they never get Mylo's cluster tools through the client.
+  Grok Build is one example.
+  For these agents, add the server's URL to the agent as an MCP server directly, in place of the client.
+- On Amazon EKS with the AWS VPC CNI plugin, a packet trace shows `ACCEPT` for traffic to a host port, even when a policy denies it.
+  Traces of traffic to a node port are correct.
+- Service accounts can't use Mylo. A service account that tries to connect gets only the error `401 Unauthorized`.
