@@ -103,6 +103,17 @@ running. That means that it:
 - Configures efficient ECMP in the Linux kernel (with `fib_multipath_hash_policy=1` and
   `fib_multipath_use_neigh=1`).
 
+Early networking does not add a default route of its own, and the dual ToR network does
+not need to provide one.
+If the node already has a default route via one of its ToRs when early networking starts -
+for example, from DHCP or the host's network configuration - that route is kept.
+Changing the scope of the interface addresses briefly removes the routes through those
+interfaces, and early networking puts any default route via a ToR back as it was,
+including an ECMP default route with a next hop via each ToR.
+Default routes via any other gateway are left untouched.
+If your ToRs advertise a default route over BGP, the node learns and installs it like any
+other BGP route.
+
 More detail is given below on how to run this early networking image. A key point is that
 it must run as soon as possible after each node boot, and before Kubernetes starts on the
 node, so it is typically run as a Docker or podman container.
