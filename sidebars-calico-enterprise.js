@@ -666,6 +666,18 @@ module.exports = {
     },
     {
       type: 'category',
+      label: 'Mylo',
+      link: { type: 'doc', id: 'mylo/index' },
+      items: [
+        'mylo/install',
+        'mylo/connect',
+        'mylo/permissions',
+        'mylo/tools',
+        'mylo/release-notes',
+      ],
+    },
+    {
+      type: 'category',
       label: 'Reference',
       link: { type: 'doc', id: 'reference/index' },
       items: [
