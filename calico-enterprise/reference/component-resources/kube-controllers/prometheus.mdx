@@ -30,6 +30,8 @@ existing metrics.
 | `ipam_allocations_per_node`          | node                | Number of Calico IP allocations, indexed by node on which the allocation was made. Prefer `ipam_allocations_in_use` for new integrations.                                                                        |
 | `ipam_allocations_borrowed_per_node` | node                | Number of Calico IP allocations borrowed from a non-affine block, indexed by node on which the allocation was made. Prefer `ipam_allocations_borrowed` for new integrations.                                     |
 | `remote_cluster_connection_status`   | remote_cluster_name | Status of the remote cluster connection in federation. Represented as numeric values 0 (NotConnecting) ,1 (Connecting), 2 (InSync), 3 (ReSyncInProgress), 4 (ConfigChangeRestartRequired), 5 (ConfigInComplete). |
+| `istio_remote_peer_sync_status`      | remote_cluster_name | Status of the Istio discovery details read from the remote cluster, when Istio Ambient Mode spans a cluster mesh. Represented as numeric values 0 (Unreachable), 1 (Invalid), 2 (NoIstio), 4 (Synced).           |
+| `istio_trust_anchor_sync_status`     | remote_cluster_name | Status of the Istio root certificates read from the remote cluster, when Istio Ambient Mode spans a cluster mesh. Represented as numeric values 0 (Unreachable), 1 (Invalid), 2 (NoAnchors), 3 (Disabled), 4 (Synced). |
 
 Labels can be interpreted as follows:
 
@@ -38,6 +40,11 @@ Labels can be interpreted as follows:
 | `node`                | For allocation metrics, the node on which the allocation was made. For block metrics, the node for which the block has affinity. If the block has no affinity, value will be `no_affinity`. |
 | `ippool`              | The IP Pool that the IPAM block occupies. If there is no IP Pool which matches the block, value will be `no_ippool`.                                                                        |
 | `remote_cluster_name` | Name of the remote cluster in federation.                                                                                                                                                   |
+
+For the two Istio metrics, `NoIstio` and `NoAnchors` mean that the remote cluster doesn't publish Istio details or doesn't allow the local cluster to read them, and `Disabled` means that `istioTrustAnchors` is `Disabled` on the RemoteClusterConfiguration.
+Only 4 means that the remote cluster is part of the service mesh.
+A value of 2 or 3 means that it isn't, because of how the clusters are configured.
+A value below 2 means that there is a problem to fix.
 
 Prometheus metrics are self-documenting, with metrics turned on, `curl` can be used to list the
 metrics along with their help text and type information.
