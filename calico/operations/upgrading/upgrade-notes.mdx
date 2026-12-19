@@ -10,6 +10,37 @@ Review this page before you upgrade.
 It lists the changes that alter behavior you may depend on, and says who each one affects and what to do about it.
 A note applies to every upgrade to $[version] unless it says otherwise.
 
+{/* 3.34 · calico#12250, calico#14291 */}
+
+## Policies that use global() outside a rule namespaceSelector
+
+This affects you if you plan to migrate to native v3 CRDs, or if any of your policies were written straight to the `crd.projectcalico.org/v1` resources, which skip validation.
+It covers the Kubernetes datastore only, not etcd.
+
+`global()` is only valid as the whole of a rule's `namespaceSelector`.
+In any other selector it matches every endpoint, because `global()` evaluates to true for any labels.
+So a policy with `selector: app == 'web' || global()` applies to every endpoint in the cluster, not just `app == 'web'`.
+The `projectcalico.org/v3` API rejects these policies, but a policy written to `crd.projectcalico.org/v1` is stored without that check.
+
+Upgrading doesn't change how a stored policy is enforced, so it keeps matching every endpoint.
+A [migration to native v3 CRDs](../crd-migration.mdx) fails when it reaches one, because the v3 CRDs reject it with `global() can only be used in an EntityRule namespaceSelector`.
+A rule `namespaceSelector` that combines `global()` with other expressions, such as `global() && has(team)`, fails the same way with `a namespaceSelector that uses global() must be exactly global()`.
+
+1. **Before you upgrade**, list the policies that use `global()` anywhere except as a whole rule `namespaceSelector`:
+
+   ```bash
+   kubectl get globalnetworkpolicies.crd.projectcalico.org,networkpolicies.crd.projectcalico.org,stagedglobalnetworkpolicies.crd.projectcalico.org,stagednetworkpolicies.crd.projectcalico.org -A -o json \
+     | jq -r '.items[] | . as $o
+         | [.spec | paths(type == "string") as $p | getpath($p) as $v
+             | select($v | contains("global("))
+             | select(($p | length) > 1 and $p[-1] == "namespaceSelector" and ($v | test("^ *global\\( *\\) *$")) | not)]
+         | select(length > 0)
+         | "\($o.kind) \($o.metadata.namespace // "-") \($o.metadata.name)"'
+   ```
+
+2. Rewrite each policy it lists. Remove `global()` from the selector, or use `all()` if the policy really should apply to every endpoint. In a rule `namespaceSelector`, use `global()` on its own.
+3. Upgrade $[prodname].
+
 {/* 3.33 · calico#12225 */}
 
 ## Calico ships as a single image
