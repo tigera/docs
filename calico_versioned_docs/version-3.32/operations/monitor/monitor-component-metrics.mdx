@@ -309,7 +309,7 @@ calico-kube-controllers-metrics   ClusterIP   10.43.77.57     <none>        9094
 ```
 
 Since $[prodname] 3.32, the operator also protects `calico-kube-controllers` with policies in the `calico-system` tier.
-These policies allow the metrics port only from the `tigera-prometheus` namespace, so the Prometheus server that you create in this guide can't scrape it.
+These policies allow the metrics port only from pods labeled `k8s-app: tigera-prometheus` in a namespace labeled `name: tigera-prometheus`, so the Prometheus server that you create in this guide can't scrape it.
 To allow your Prometheus server, create a tier that is evaluated before `calico-system`, and add a policy to it that allows the metrics port:
 
 ```bash
@@ -346,7 +346,7 @@ EOF
 
 The source matches the Prometheus pod that you create in the `calico-monitoring` namespace later in this guide.
 Because the tier's default action is `Pass`, all other traffic is still handled by the policies in the `calico-system` tier.
-If you change the metrics port with the optional command below, use the new port in this policy.
+If you change the metrics port with the optional command that follows, replace `9094` in this policy with the new port and apply the policy again.
 
 </TabItem>
 <TabItem label="Manifest" value="Manifest-11">
@@ -694,16 +694,16 @@ First remove the services by executing the following command:
 kubectl delete service felix-metrics-svc -n calico-system
 ```
 
+If running $[prodnameWindows], also clean up the Windows nodes service:
+```bash
+kubectl delete service felix-windows-metrics-svc -n calico-system
+```
+
 Remove the tier and policy that allow Prometheus to scrape kube-controllers:
 
 ```bash
 kubectl delete networkpolicies.projectcalico.org calico-system-overrides.kube-controllers-metrics -n calico-system
-kubectl delete tier calico-system-overrides
-```
-
-If running $[prodnameWindows], also clean up the Windows nodes service:
-```bash
-kubectl delete service felix-windows-metrics-svc -n calico-system
+kubectl delete tiers.projectcalico.org calico-system-overrides
 ```
 
 </TabItem>
