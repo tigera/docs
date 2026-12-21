@@ -18,7 +18,6 @@ Tech preview features are subject to significant changes before they become GA.
 
 * [Application layer network policies](../../network-policy/application-layer-policies/alp.mdx) are not compatible with the Istio service mesh.
 * Istio Ambient Mode does not work together with [workload-based web application firewalls](../../threat/web-application-firewall.mdx).
-* The service mesh is not supported for use on clusters that are also part of a [cluster mesh](../../multicluster/index.mdx).
 * Destination ports are preserved only when Istio is deployed without Waypoint.
   If you deploy Waypoint, all traffic through Waypoint will show port 15008 as its destination port.
 * Connect-time load balancing is not compatible with Istio Ambient Mode.
@@ -102,6 +101,111 @@ If you want to secure $[prodname] components, see [Secure Calico component commu
    * `<pod>`: The name of the pod you want to include in the mesh.
    * `<namespace>`: The namespace your pod is in.
 
+## Extend the service mesh across a cluster mesh
+
+If your clusters are connected in a [cluster mesh](../../multicluster/federation/overview.mdx), you can join their Istio service meshes, so that workloads reach services in the other clusters over mTLS.
+
+Before you start, check the following:
+
+* Every cluster in the cluster mesh has the `Istio` custom resource, and all of them use the same trust domain.
+  If a cluster doesn't have it yet, create it as described in [Install Istio in ambient mode on your cluster](#install-istio-in-ambient-mode-on-your-cluster).
+* Pod IPs are routable between the clusters.
+* Every cluster has the current cluster mesh access rules.
+  If you set up the cluster mesh on an earlier release, apply `federation-rem-rbac-kdd.yaml` again in each cluster, as described in [Generate credentials for cross-cluster resource synchronization](../../multicluster/federation/kubeconfig.mdx#generate-credentials-for-cross-cluster-resource-synchronization).
+
+1. In each cluster, trust the Istio root certificate of every other cluster by setting `istioTrustAnchors` on its RemoteClusterConfiguration:
+
+   ```bash
+   kubectl patch remoteclusterconfiguration <remote-cluster-configuration> --type=merge \
+       -p '{"spec":{"syncOptions":{"istioTrustAnchors":"Enabled"}}}'
+   ```
+
+   Replace `<remote-cluster-configuration>` with the name of the RemoteClusterConfiguration for the other cluster.
+
+   The default is `Disabled`, and without trust in both directions, connections between the clusters fail.
+   For the field, see [Remote cluster configuration](../../reference/resources/remoteclusterconfiguration.mdx#syncoptions).
+
+   :::caution
+
+   A cluster whose root certificate you trust can issue certificates for any workload identity in your service mesh.
+
+   :::
+
+1. Label the Service you want to share in every cluster that runs or uses it.
+   The Service must have the same name and namespace in each cluster:
+
+   ```bash
+   kubectl label service <service> --namespace=<namespace> istio.io/global=true
+   ```
+
+   Replace the following:
+   * `<service>`: The name of the Service to share.
+   * `<namespace>`: The namespace of the Service.
+
+   Without the label, a Service is reachable only from its own cluster.
+
+   The same rule applies to a [federated Service](../../multicluster/federation/services-controller.mdx).
+   Create it with the same name, namespace, and `federation.tigera.io/serviceSelector` annotation in every cluster that has backends for it, and label each copy.
+   A federated Service that exists in only one cluster still lists the backends of the other clusters in its endpoints, but workloads in the service mesh reach only the backends in their own cluster.
+
+1. Check that each cluster has discovered the other clusters:
+
+   ```bash
+   kubectl get secrets -n calico-system -l istio/multiCluster=true
+   ```
+
+   The output lists one `istio-remote-secret` Secret for each other cluster.
+   If one is missing, see [Troubleshoot the service mesh across a cluster mesh](#troubleshoot-the-service-mesh-across-a-cluster-mesh).
+
+### Remove a cluster from the service mesh
+
+You can stop trusting another cluster without taking it out of the cluster mesh.
+
+* To stop trusting the Istio root certificate of another cluster, set `istioTrustAnchors` back to `Disabled` on its RemoteClusterConfiguration:
+
+   ```bash
+   kubectl patch remoteclusterconfiguration <remote-cluster-configuration> --type=merge \
+       -p '{"spec":{"syncOptions":{"istioTrustAnchors":"Disabled"}}}'
+   ```
+
+   Replace `<remote-cluster-configuration>` with the name of the RemoteClusterConfiguration for the other cluster.
+
+   After that, new connections between workloads in the two clusters fail in both directions, because each side of an mTLS connection checks the certificate of the other side.
+   The other cluster still trusts the root certificate of this cluster, so make the same change there.
+
+If you delete the RemoteClusterConfiguration, the cluster also stops discovering the services of the other cluster.
+
+### Troubleshoot the service mesh across a cluster mesh
+
+Each cluster reports what it knows about the other clusters on the `istio` TigeraStatus:
+
+```bash
+kubectl get tigerastatus istio -o yaml
+```
+
+Look for the following messages in the output.
+Each message includes the name of the RemoteClusterConfiguration for the cluster that has the problem.
+
+| Message | What it means | What to do |
+| ------- | ------------- | ---------- |
+| `remote clusters whose Istio discovery is not synced` | The cluster can't read the Istio details of the listed clusters. For a cluster that is `Unreachable`, the details that were read earlier stay in use. | Check the connection to the other cluster, as described in [Check remote cluster connection](../../multicluster/federation/kubeconfig.mdx#check-remote-cluster-connection). |
+| `remote clusters whose Istio trust anchors are not synced` | The cluster can't read the root certificate of the listed clusters. For a cluster that is `Unreachable`, the root certificate that was read earlier stays trusted. | Check the connection to the other cluster. |
+| `trust domain ... does not match this cluster's` | The other cluster uses a different trust domain, so its root certificate isn't trusted. | Use the same `trustDomain` in the `Istio` custom resource of every cluster. |
+| `cluster GUID ... is reported by RemoteClusterConfigurations` | Two RemoteClusterConfigurations point to the same cluster. Only the first one by name is used. | Delete the RemoteClusterConfiguration you don't need. |
+| `its cluster GUID ... is this cluster's own` | A RemoteClusterConfiguration points to the cluster it's in. | Delete the RemoteClusterConfiguration. |
+| `is Invalid` or `are Invalid` | The other cluster published details that can't be used. The last valid details stay in use. | Check the `calico-kube-controllers` logs for the reason. |
+
+If the `istio-remote-secret` Secret for a cluster is missing and the output has no message about that cluster, check the following in that cluster:
+
+* The `Istio` custom resource exists.
+* The cluster mesh access rules are current.
+  Apply `federation-rem-rbac-kdd.yaml` again, as described in [Generate credentials for cross-cluster resource synchronization](../../multicluster/federation/kubeconfig.mdx#generate-credentials-for-cross-cluster-resource-synchronization).
+
+If the Secret exists but connections between the clusters fail, check that `istioTrustAnchors` is `Enabled` on the RemoteClusterConfigurations in both clusters.
+
+You can also monitor each cluster with the `istio_remote_peer_sync_status` and `istio_trust_anchor_sync_status` metrics.
+For their values, see [Monitoring kube-controllers with Prometheus](../../reference/component-resources/kube-controllers/prometheus.mdx).
+
 ## Removing Istio
 
 If you want to remove Istio, first remove the labels you applied to pods and namespaces.
@@ -160,3 +264,4 @@ done
 
 * [Overview of Istio ambient mode](https://istio.io/latest/docs/ambient/overview/).
 * [Configuration options](../../reference/installation/api).
+* [Creating the cluster mesh](../../multicluster/federation/kubeconfig.mdx).

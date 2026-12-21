@@ -78,6 +78,7 @@ spec:
 | k8sCertFile         |               | Location of a client certificate for accessing the Kubernetes API. |                       | string                     | none    |
 | k8sCAFile           |               | Location of a CA certificate.                                      |                       | string                     | none    |
 | k8sAPIToken         |               | Token to be used for accessing the Kubernetes API.                 |                       | string                     | none    |
+| syncOptions         |               | Options for syncing resources after the connection is established. |                       | [SyncOptions](#syncoptions) |         |
 
 When using the `clusterAccessSecret` field, all other fields in the RemoteClusterconfiguration resource must be empty.
 When the `clusterAccessSecret` reference is used, all datastore configuration will be read from the referenced Secret
@@ -89,6 +90,15 @@ All of the fields that start with `etcd` are only valid when the DatastoreType i
 The `kubeconfig` field and the fields that end with `File` must be accessible to Typha and `calicoq`, this does not apply when the data is coming from a Secret referenced by `clusterAccessSecret`.
 
 When the DatastoreType is `kubernetes`, the `kubeconfig` file is optional but since it can contain all of the authentication information needed to access the Kubernetes API server it is generally easier to use than setting all the individual `k8s` fields. The other kubernetes fields can be used by themselves though or to override specific kubeconfig values.
+
+### SyncOptions
+
+The `syncOptions` fields can be set together with `clusterAccessSecret`.
+
+| Field              | Description                                                                                                                                                                                                                                                             | Accepted Values      | Schema | Default                                                                                                 |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ------ | ------------------------------------------------------------------------------------------------------- |
+| `overlayRoutingMode` | Determines whether overlay routing is established between the local cluster and the remote cluster.                                                                                                                                                                     | `Enabled` `Disabled` | string | `Enabled` if the local cluster uses VXLAN when the resource is created or updated, `Disabled` otherwise |
+| `istioTrustAnchors` | Determines whether the Istio root certificates that the remote cluster publishes are added to the Istio trust bundle of the local cluster. A trusted root certificate can issue any workload identity in the local service mesh. See [Extend the service mesh across a cluster mesh](../../compliance/istio/deploy-istio-ambient.mdx#extend-the-service-mesh-across-a-cluster-mesh). | `Enabled` `Disabled` | string | `Disabled`                                                                                              |
 
 ## Supported operations
 
