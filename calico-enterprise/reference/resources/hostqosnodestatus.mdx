@@ -1,40 +1,26 @@
 ---
-description: Reference for the HostQoSNodeStatus resource in Calico Enterprise, which reports how one host applied one HostQoSPolicy.
+description: Reference for the HostQoSNodeStatus resource in Calico Enterprise that reports how one host applied one HostQoSPolicy.
+content_type: reference
+lifecycle_status: tech-preview
+lifecycle_feature: Host NIC QoS
+lifecycle_id: host-nic-qos
 ---
 
 # Host QoS node status
 
-:::note
+A host QoS node status resource (HostQoSNodeStatus) represents how one host applied one [host QoS policy](hostqospolicy.mdx): for each interface the policy selects on that host, whether it's shaped, and if not, why.
+There is one for each policy and each host that the policy selects a host endpoint on, non-cluster hosts included.
+HostQoSNodeStatus is a cluster-scoped resource.
+$[prodname] creates and manages these resources.
+You don't normally create or change them.
+To read them when shaping fails, see [Troubleshoot host NIC QoS](../../networking/configuring/host-nic-qos-troubleshooting.mdx).
 
-Host NIC QoS is a tech preview feature.
-APIs and behavior may change before GA.
-
-:::
-
-A host QoS node status resource (`HostQoSNodeStatus`) reports how one host applied one [host QoS policy](hostqospolicy.mdx):
-for each interface the policy selects on that host, whether it is shaped, and if not, why.
-
-$[prodname] creates, updates and deletes these resources. Don't create or edit them.
-
-- There is one per policy and host that the policy selects a host endpoint on. Non-cluster hosts get one too.
-- The host's $[prodname] node agent writes it, and rewrites it whenever the state of any of its bindings changes.
-- It is deleted when its policy is deleted, and when its host leaves the cluster.
-- The policy's own status rolls up all of them.
-
-`HostQoSNodeStatus` is cluster-scoped.
-For `kubectl` [commands](https://kubernetes.io/docs/reference/kubectl/overview/), the following case-insensitive aliases
-may be used to specify the resource type on the CLI:
-`hostqosnodestatus.projectcalico.org`, `hostqosnodestatuses.projectcalico.org`, and the short name `hqns`.
-
-`kubectl get hqns` shows the columns `Policy`, `Node`, `HostType`, `State` and `Age`.
-Each status is named `<policy>.<node>-<hash>`, so a policy's statuses sort together.
-Each carries the label `projectcalico.org/hostqos-node: <node>`, so to list one host's statuses:
-
-```bash
-kubectl get hqns -l projectcalico.org/hostqos-node=worker-1
-```
+For `kubectl` commands, you can use the aliases `hostqosnodestatus.projectcalico.org`, `hostqosnodestatuses.projectcalico.org`, `hostqosnodestatus.p`, and `hostqosnodestatuses.p`.
+You can also use the short name `hqns`.
 
 ## Sample YAML
+
+This sample reports a host where the policy shapes `eth1`, but not `eth2`, because something other than $[prodname] already shapes it.
 
 ```yaml
 apiVersion: projectcalico.org/v3
@@ -53,63 +39,74 @@ status:
   state: PartiallyApplied
   lastTransitionTime: '2026-10-28T09:12:44Z'
   bindings:
+    - hostEndpointName: worker-1-eth2
+      interfaceName: eth2
+      state: Error
+      message: 'ForeignQdisc: existing root qdisc htb handle 1:0 on eth2 is not managed by Calico; refusing to install shaping'
+      lastTransitionTime: '2026-10-28T09:12:44Z'
     - hostEndpointName: worker-1-eth1
       interfaceName: eth1
       state: Applied
       lastTransitionTime: '2026-10-28T09:12:44Z'
-    - hostEndpointName: worker-1-eth2
-      interfaceName: eth2
-      state: Error
-      message: 'ReservationsExceedCapacity: sum of egress reservations (8G) exceeds the detected link speed of eth2 (10G) * HostQoSReservationSafetyMargin (0.75)'
-      lastTransitionTime: '2026-10-28T09:12:44Z'
 ```
 
-## Host QoS node status definition
+## Definition
+
+### Metadata
+
+| Field | Description | Accepted Values | Schema | Default |
+| ----- | ----------- | --------------- | ------ | ------- |
+| `name` | The name of this host QoS node status, `<policy>.<node>-<hash>`, so a policy's statuses sort together. | | string | |
+| `labels` | `projectcalico.org/hostqos-node` holds the node name, and `projectcalico.org/hostqos-host-type` the host type. To list one host's statuses, select on the node label, such as `kubectl get hqns -l projectcalico.org/hostqos-node=worker-1`. | | map of string to string | |
 
 ### Spec
 
-| Field      | Description | Schema |
-| ---------- | ----------- | ------ |
-| `policy`   | The name of the host QoS policy this status reports on. | string |
-| `node`     | The node name, or the hostname of a non-cluster host. | string |
-| `hostType` | `ClusterNode` for a Kubernetes node, `NonClusterHost` for a non-cluster host. | string |
+| Field | Description | Accepted Values | Schema | Default |
+| ----- | ----------- | --------------- | ------ | ------- |
+| `policy` | The name of the host QoS policy this status reports on. | | string | |
+| `node` | The node name, or the hostname of a non-cluster host. | | string | |
+| `hostType` | The kind of host. | `ClusterNode` for a Kubernetes node, `NonClusterHost` for a non-cluster host. | string | |
 
 ### Status
 
-| Field                | Description | Schema |
-| -------------------- | ----------- | ------ |
-| `observedGeneration` | The policy's `metadata.generation` this status reflects. | integer |
-| `state`              | The host's summary: the bindings' state when they all agree; `PartiallyApplied` when some are `Applied` and some aren't; otherwise `Error`. | string |
-| `bindings`           | One entry per binding on this host; see [Binding](#binding). At most 256 are listed, with non-`Applied` bindings first. | list |
-| `omittedBindings`    | When there are more than 256 bindings, the number not listed, by state. | map |
-| `lastTransitionTime` | When `state` last changed. | time |
+Felix on the host writes the status, and rewrites it whenever the state of any of its bindings changes.
+The policy's own status rolls up all of these statuses.
 
-### Binding
+| Field | Description | Accepted Values | Schema | Default |
+| ----- | ----------- | --------------- | ------ | ------- |
+| `observedGeneration` | The policy's `metadata.generation` that this status reflects. | | integer | |
+| `state` | The host's summary: the bindings' state when they all agree, `PartiallyApplied` when some are `Applied` and some aren't, and `Error` otherwise. | `Applied`, `PartiallyApplied`, `Error`, `PolicyCollision`, `HEPCollision`; see [Binding states](#binding-states). | string | |
+| `bindings` | One entry for each binding on this host. At most 256 are listed, with bindings that aren't `Applied` first. | | list of [HostQoSPolicyBindingStatus](#hostqospolicybindingstatus) | |
+| `omittedBindings` | When there are more than 256 bindings, the number not listed, by state. | | map of string to integer | |
+| `lastTransitionTime` | When `state` last changed. | | time | |
 
-A binding is one (host endpoint, interface) pair.
+### HostQoSPolicyBindingStatus
+
+A binding is one host endpoint and one interface.
 A host endpoint with `interfaceName: "*"` has one binding for each interface it covers.
 
-| Field                | Description | Schema |
-| -------------------- | ----------- | ------ |
-| `hostEndpointName`   | The host endpoint the policy selected. | string |
-| `interfaceName`      | The interface the binding shapes, or tried to. | string |
-| `state`              | One of the [states](#states) below, except `PartiallyApplied`. | string |
-| `message`            | Why the binding isn't `Applied`, as `<Cause>: <detail>`. The cause is one of the [causes](#causes) below and is stable; match on it. The detail is free text. | string |
-| `lastTransitionTime` | When `state` last changed. | time |
+| Field | Description | Accepted Values | Schema | Default |
+| ----- | ----------- | --------------- | ------ | ------- |
+| `hostEndpointName` | The host endpoint the policy selected. | | string | |
+| `interfaceName` | The interface the binding shapes, or tried to. | | string | |
+| `state` | The binding's state. | `Applied`, `Error`, `PolicyCollision`, `HEPCollision`; see [Binding states](#binding-states). | string | |
+| `message` | Why the binding isn't `Applied`, as `<Cause>: <detail>`. The cause is stable, so match on it; the detail is free text. | A cause from [Causes](#causes). | string | |
+| `lastTransitionTime` | When `state` last changed. | | time | |
 
-### States
+## Binding states
 
-| State              | Meaning |
-| ------------------ | ------- |
-| `Applied`          | The interface is shaped as the policy says. |
-| `Error`            | The binding was refused or failed. The message gives the cause. |
-| `PolicyCollision`  | A policy whose name sorts first selects the same host endpoint, and shapes it instead. |
-| `HEPCollision`     | A host endpoint whose name sorts first names the same interface, and its policy shapes it instead. |
+| State | Meaning |
+| ----- | ------- |
+| `Applied` | The interface is shaped as the policy says. |
+| `Error` | The binding was refused or failed. The message gives the cause. |
+| `PolicyCollision` | A policy whose name sorts first selects the same host endpoint, and shapes it instead. |
+| `HEPCollision` | A host endpoint whose name sorts first names the same interface, and its policy shapes it instead. |
 | `PartiallyApplied` | Host summary only: some bindings are `Applied` and some aren't. |
 
-### Causes
+## Causes
 
-The first word of a binding's `message`. Each links to how to fix it.
+The cause is the first word of a binding's `message`.
+Each links to how to fix it.
 
 | Cause | Meaning |
 | ----- | ------- |
@@ -126,8 +123,13 @@ The first word of a binding's `message`. Each links to how to fix it.
 | [`CapacityUnknown`](../../networking/configuring/host-nic-qos-troubleshooting.mdx#capacityunknown) | `linkCapacity` is omitted and the interface doesn't report its speed. |
 | [`ReservationsExceedCapacity`](../../networking/configuring/host-nic-qos-troubleshooting.mdx#reservationsexceedcapacity) | A pool's limit is above the interface's capacity, or the reservations in one direction add up to more than the capacity allows. |
 
-## Supported operations
+## Lifecycle
 
-| Datastore type        | Create/Delete | Update | Get/List | Notes |
-| --------------------- | ------------- | ------ | -------- | ----- |
-| Kubernetes API server | No            | No     | Yes      | Written by $[prodname]. |
+A host QoS node status is deleted when its policy is deleted, and when its host leaves the cluster.
+If you delete one while its policy still selects the host, Felix writes it again within 11 minutes, or as soon as that host's state changes.
+
+## Additional resources
+
+- [Host QoS policy](hostqospolicy.mdx)
+- [Troubleshoot host NIC QoS](../../networking/configuring/host-nic-qos-troubleshooting.mdx)
+- [Host NIC QoS](../../networking/configuring/host-nic-qos.mdx)

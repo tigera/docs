@@ -87,20 +87,28 @@ The calculation graph processes updates from the datastore to calculate the acti
 Metrics for [host NIC QoS](../../../../networking/configuring/host-nic-qos.mdx), exported by nodes that shape at least one interface.
 
 Labels: `interface` is the shaped interface, `direction` is `egress` or `ingress`, and `pool` is the resource pool's name.
-Pool metrics cover the policy's pools only, not the traffic that matches no pool.
+Traffic that matches no pool is reported with `pool="(unmatched)"`.
+Ingress traffic not reserved by a pool with a `match` is spread over one or more lanes, set by `hostQoSIngressLanes`; the `lane` label numbers them from 0.
 
 | Name                                                | Labels                            | Description |
 |-----------------------------------------------------|-----------------------------------|-------------|
 | `felix_host_nic_qos_pool_bytes_total`               | `interface`, `pool`, `direction`  | Bytes sent through the pool. |
 | `felix_host_nic_qos_pool_packets_total`             | `interface`, `pool`, `direction`  | Packets sent through the pool. |
-| `felix_host_nic_qos_pool_drops_total`               | `interface`, `pool`, `direction`  | Packets the pool dropped. |
+| `felix_host_nic_qos_pool_drops_total`               | `interface`, `pool`, `direction`  | Packets the pool dropped, when its queue was full or to keep its queueing delay low. |
+| `felix_host_nic_qos_pool_ecn_marks_total`           | `interface`, `pool`, `direction`  | Packets the pool marked Congestion Experienced (ECN) instead of dropping them. |
 | `felix_host_nic_qos_pool_overlimits_total`          | `interface`, `pool`, `direction`  | Times the pool reached its reservation or limit. |
 | `felix_host_nic_qos_pool_borrows_total`             | `interface`, `pool`, `direction`  | Scheduling events in which the pool used bandwidth above its reservation. |
 | `felix_host_nic_qos_pool_lends_total`               | `interface`, `pool`, `direction`  | Scheduling events in which the pool sent within its reservation. |
 | `felix_host_nic_qos_pool_backlog_bytes`             | `interface`, `pool`, `direction`  | Bytes queued in the pool now. |
 | `felix_host_nic_qos_pool_qlen`                      | `interface`, `pool`, `direction`  | Packets queued in the pool now. |
+| `felix_host_nic_qos_pool_rate_bits_per_second`      | `interface`, `pool`, `direction`  | The bandwidth guaranteed to the pool. For `(unmatched)`, what the pools leave unreserved. |
+| `felix_host_nic_qos_pool_ceil_bits_per_second`      | `interface`, `pool`, `direction`  | The most bandwidth the pool can use. |
+| `felix_host_nic_qos_ingress_lane_bytes_total`       | `interface`, `lane`               | Bytes received through the ingress lane. |
+| `felix_host_nic_qos_ingress_lane_drops_total`       | `interface`, `lane`               | Packets the ingress lane dropped. |
+| `felix_host_nic_qos_ingress_lane_ecn_marks_total`   | `interface`, `lane`               | Packets the ingress lane marked Congestion Experienced (ECN) instead of dropping them. |
+| `felix_host_nic_qos_ingress_lane_rate_bits_per_second` | `interface`, `lane`            | The bandwidth the ingress lane is held to. |
 | `felix_host_nic_qos_link_capacity_bits_per_second`  | `interface`                       | The capacity the interface is shaped to: the policy's `linkCapacity`, or the detected speed. |
-| `felix_host_nic_qos_classes_programmed`             | `interface`, `direction`          | Number of traffic classes programmed on the interface. Egress: one per pool, plus two of $[prodname]'s own. Ingress: one per pool with a `match`, plus two of $[prodname]'s own, and one per receive queue of the NIC. |
+| `felix_host_nic_qos_classes_programmed`             | `interface`, `direction`          | Number of traffic classes programmed on the interface. Egress: one per pool, plus two of $[prodname]'s own. Ingress: one per pool with a `match`, plus two of $[prodname]'s own, and one per ingress lane. |
 | `felix_host_nic_qos_filters_programmed`             | `interface`, `direction`          | Number of classifying rules programmed on the interface. |
 | `felix_host_nic_qos_reconcile_total`                | `interface`, `outcome`            | Number of times the interface's shaping was reconciled, by `outcome`: `success`, `partial` or `error`. |
 | `felix_host_nic_qos_reconcile_duration_seconds`     | `interface`                       | Histogram of the time taken to reconcile the interface's shaping. |

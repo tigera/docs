@@ -1,15 +1,12 @@
 ---
 description: Guarantee and cap bandwidth for classes of traffic on host NICs with Calico Enterprise HostQoSPolicy.
+content_type: unclassified
+lifecycle_status: tech-preview
+lifecycle_feature: Host NIC QoS
+lifecycle_id: host-nic-qos
 ---
 
 # Host NIC QoS
-
-:::note
-
-Host NIC QoS is a tech preview feature.
-APIs and behavior may change before GA.
-
-:::
 
 ## Big picture
 
@@ -120,8 +117,9 @@ The loser reports a collision in its status; see [Troubleshoot host NIC QoS](hos
 Egress shaping controls what the node sends. Ingress shaping controls what the node accepts, which slows down a TCP sender, but can't stop traffic from arriving at the NIC.
 Ingress shaping uses the `ifb` kernel module, which most Linux distributions include.
 Each interface with ingress pools uses up to two IFB devices: one for pools with a `match`, and one for everything else.
-Everything else is spread over one queue per receive queue of the NIC, so a pool without a `match` gets its reservation in total across those queues, and a single flow in it, or a single flow of unmatched traffic, gets at most (`linkCapacity` minus the ingress reservations of pools with a `match`) divided by the number of receive queues.
-For example, at 100G with 16 receive queues and 10G reserved by pools with a `match`, one such flow is limited to about 5.6G.
+Everything else is spread over one or more lanes, so a pool without a `match` gets its reservation in total across those lanes, and a single flow in it, or a single flow of unmatched traffic, gets at most (`linkCapacity` minus the ingress reservations of pools with a `match`) divided by the number of lanes.
+By default an interface has 1 lane up to 25G of capacity, and 4 above that, but never more than the NIC's receive queues; `hostQoSIngressLanes` changes it (see [Tune the Felix settings](#tune-the-felix-settings)).
+For example, at 100G with 4 lanes and 10G reserved by pools with a `match`, one such flow is limited to about 22.5G.
 Give a single flow that needs more its own pool with a `match`.
 
 A pool can also mark the packets it carries with a DSCP value as they leave the node, with `egress.dscp`, so that switches and routers downstream can prioritize them. Marking is egress only.
@@ -146,8 +144,9 @@ If a policy selects NICs of different speeds, omit `linkCapacity`, or use one po
 :::
 
 With a detected capacity, a pool `limit` above the capacity, or reservations above the cap, mean the policy isn't applied on that interface.
-Its status reports `ReservationsExceedCapacity`, and the interface isn't shaped.
-So a policy written for 10G NICs, with `linkCapacity` omitted, is refused on a 1G NIC, and an interface's shaping is removed if it renegotiates to a speed the policy doesn't fit.
+Its status reports `ReservationsExceedCapacity`.
+So a policy written for 10G NICs, with `linkCapacity` omitted, is refused on a 1G NIC, and that NIC isn't shaped.
+An interface the policy already shapes keeps the shaping it last applied, for example when it renegotiates to a speed the policy doesn't fit, until the policy fits again.
 
 ### Status
 
@@ -341,24 +340,29 @@ A pool without `egress.dscp` can still match on the annotation's mark, so the an
 
 ### Set or detect link capacity
 
-To use each interface's detected speed, omit `linkCapacity`, and check what was detected:
+To use each interface's detected speed, omit `linkCapacity`.
+The node status doesn't record the speed.
+For each interface it shapes, Felix reports the capacity it shapes to in the `felix_host_nic_qos_link_capacity_bits_per_second` metric; see [Host NIC QoS metrics](../../reference/component-resources/node/felix/prometheus.mdx#host-nic-qos-metrics).
+
+Then check for interfaces the policy couldn't shape:
 
 ```bash
 kubectl get hqns -l projectcalico.org/hostqos-node=worker-1 -o yaml
 ```
 
 A binding in `Error` with `CapacityUnknown` is on an interface that doesn't report a speed: set `linkCapacity` in the policy.
-One with `ReservationsExceedCapacity` doesn't fit the interface: lower the policy's limits or reservations, or shape that interface with a different policy.
+One with `ReservationsExceedCapacity` doesn't fit the interface, and its message gives the detected speed: lower the policy's limits or reservations, or shape that interface with a different policy.
 
 Set `linkCapacity` when the NIC's speed isn't the bandwidth you want to plan for, for example when the link to the next switch is slower than the NIC, or when the NIC doesn't report a speed.
 
 ### Tune the Felix settings
 
-Two [FelixConfiguration](../../reference/resources/felixconfig.mdx) fields affect host NIC QoS on every interface:
+Three [FelixConfiguration](../../reference/resources/felixconfig.mdx) fields affect host NIC QoS on every interface:
 
 | Field | Default | What it does |
 |---|---|---|
-| `hostQoSReservationSafetyMargin` | `0.75` | The share of each interface's capacity, per direction, that pool reservations can add up to. Greater than 0, at most 1. Lowering it below what an applied policy reserves removes that policy's shaping, and its status reports `ReservationsExceedCapacity`. |
+| `hostQoSReservationSafetyMargin` | `0.75` | The share of each interface's capacity, per direction, that pool reservations can add up to. Greater than 0, at most 1. Lowering it below what an applied policy reserves keeps the shaping that policy last applied, and its status reports `ReservationsExceedCapacity`. |
+| `hostQoSIngressLanes` | `0` | The number of lanes that share ingress traffic not reserved by a pool with a `match`, capped at the NIC's receive queues. More lanes spread the work over more CPUs; fewer give a single flow more bandwidth. `0` means 1 lane up to 25G of capacity, and 4 above. |
 | `hostQoSRefreshInterval` | `90s` | How often $[prodname] checks each shaped interface and repairs anything changed outside it. |
 
 ```bash
@@ -404,8 +408,6 @@ For the interfaces that aren't shaped, read the bindings in their `hqns`, and se
 ### Upgrade
 
 Upgrade with the operator, as described in [Upgrade $[prodname]](../../getting-started/upgrading/index.mdx).
-The operator grants the new permissions host NIC QoS needs before it upgrades the $[prodname] components.
-Don't upgrade $[prodname] images ahead of the operator: without those permissions, Typha can't sync, and networking on the cluster stalls, not only QoS.
 
 ### Downgrade
 
