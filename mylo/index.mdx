@@ -54,15 +54,24 @@ For the permissions each kind of question needs, see [Mylo permissions](./permis
 
 ## What Mylo records
 
-The Mylo MCP server writes a log line, `mcp request`, for each tool call, prompt, or skill that an agent uses, before it runs.
-The line names the user and their groups, the tool, the agent's client, and the arguments of the call, cut to 1 KiB.
-It doesn't record what the tool returned.
+The Mylo MCP server writes two log lines for each tool call, prompt, or skill that an agent uses.
+
+- An `mcp request` line, before the call runs.
+  The line names the user and their groups, the tool, the agent's client, and the arguments of the call, cut to 1 KiB.
+- An `mcp response` line, when the call ends.
+  The line gives the status (`Success`, `ToolError`, or `Error`) and the duration in milliseconds.
+  For a failed call, it also gives the error text, cut to 1 KiB.
+
+The two lines share an `audit_id`, so you can match a response to its request.
+
+The server never records what a successful call returned.
+The error text of a failed tool call is the tool's own output, so it can quote data from your cluster.
 
 The lines go to the logs of the `mylo` pods in the `calico-system` namespace, so anyone who can read those pod logs can read them.
 Each pod logs only the requests that it served, so read the logs of every pod:
 
 ```bash
-kubectl logs -n calico-system -l k8s-app=mylo --prefix | grep 'mcp request'
+kubectl logs -n calico-system -l k8s-app=mylo --prefix | grep -E 'mcp (request|response)'
 ```
 
 A pod's lines are lost when it restarts, unless a log collector keeps them.
