@@ -192,6 +192,7 @@ module.exports = {
             'networking/configuring/node-local-dns-cache',
             'networking/configuring/qos-controls',
             'networking/configuring/host-nic-qos',
+            'networking/configuring/host-nic-qos-configure',
             'networking/configuring/host-nic-qos-examples',
             'networking/configuring/host-nic-qos-troubleshooting',
             'networking/configuring/add-maglev-load-balancing',

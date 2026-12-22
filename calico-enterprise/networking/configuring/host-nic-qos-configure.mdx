@@ -1,0 +1,220 @@
+---
+description: Reserve and cap bandwidth for classes of traffic on your nodes' NICs by writing a Calico Enterprise host QoS policy and checking that it applied.
+content_type: how-to
+lifecycle_status: tech-preview
+lifecycle_feature: Host NIC QoS
+lifecycle_id: host-nic-qos
+---
+
+# Configure host NIC QoS
+
+Divide each node's NICs into classes of traffic with a host QoS policy, so that no one class can starve the others.
+For how pools, reservations and sharing work, see [Host NIC QoS](host-nic-qos.mdx).
+For complete policies for specific situations, see [Host NIC QoS examples](host-nic-qos-examples.mdx), and for KubeVirt live migrations, see [Shape live-migration traffic](../kubevirt/live-migration-qos.mdx).
+
+## Before you begin
+
+- $[prodname] 3.25 or later, installed with the operator.
+- Linux nodes, using the iptables, nftables, or eBPF data plane. With the eBPF data plane, programs must attach with TCX: `bpfAttachType` set to `Netkit` (the default) or `TCX`, on Linux kernel 6.6 or later. With `TC`, or on an older kernel, policies report `UnsupportedDataplane`.
+- For each class of traffic: the addresses, ports or DSCP values that identify it, and the bandwidth it needs. In some organizations this comes from the network team.
+
+## Limitations
+
+- Ingress shaping slows down TCP senders, but can't stop traffic from arriving at the NIC.
+- A policy has limits on pools and match rules; see [Limits](host-nic-qos.mdx#limits).
+
+## Plan the traffic classes
+
+1. List the traffic to shape, and how to recognize each kind: its destination or source addresses, its protocol and ports, or a DSCP value it already carries.
+   A match sees the packet as it is on the interface, after source NAT and outside any tunnel; see [What a match sees](host-nic-qos.mdx#what-a-match-sees).
+
+2. For each class and direction, choose a `reservation`, and a `limit` if it needs a cap.
+   Keep each direction's reservations within 75% of the link.
+   Write every rate with a decimal suffix, such as `500M` or `10G`; see [How host NIC QoS works](host-nic-qos.mdx#how-host-nic-qos-works).
+
+3. Check that no match covers traffic the cluster depends on: the node subnet, the Kubernetes API server, kubelet (port 10250), DNS, or BGP.
+
+4. Decide on `linkCapacity`.
+   Omit it to use each NIC's detected speed.
+   Set it when a NIC doesn't report its speed, or when the link beyond the NIC is slower than the NIC.
+   See [Link capacity](host-nic-qos.mdx#link-capacity).
+
+## Select the interfaces
+
+A host QoS policy shapes the interfaces of the host endpoints it selects.
+
+- If you use [automatic host endpoints](../../network-policy/hosts/kubernetes-nodes.mdx), label the nodes to shape. The label is copied to their host endpoints:
+
+  ```bash
+  kubectl label node worker-1 worker-2 host-qos=demo
+  ```
+
+  An automatic host endpoint covers all of a node's physical NICs, so the policy shapes each of them.
+  To shape only some NICs, use a [template with `interfacePattern`](../../network-policy/hosts/kubernetes-nodes.mdx#create-one-host-endpoint-per-interface), which creates one labelled host endpoint per matching interface.
+  Use one approach or the other. Template host endpoints copy their node's labels, so with both a node label and a template, the node's `*` host endpoint and the template's host endpoint are both selected for the same NIC, and one reports `HEPCollision`.
+
+- Otherwise, create a host endpoint for each interface to shape:
+
+  ```yaml
+  apiVersion: projectcalico.org/v3
+  kind: HostEndpoint
+  metadata:
+    name: worker-1-eth0
+    labels:
+      host-qos: demo
+  spec:
+    node: worker-1
+    interfaceName: eth0
+    expectedIPs: ['10.0.0.11']
+    profiles:
+      - projectcalico-default-allow
+  ```
+
+  :::caution
+
+  A host endpoint also turns on network policy for its interface, and with no policy, traffic to and from it is denied apart from [failsafe ports](../../reference/host-endpoints/failsafe.mdx).
+  The `projectcalico-default-allow` profile keeps traffic flowing. Leave it out only if you already have network policy for the interface.
+
+  :::
+
+## Create the policy
+
+1. Write a host QoS policy that selects the labelled host endpoints, with one resource pool for each class.
+   This one shapes the egress of 10G NICs into a storage class and a capped backup class:
+
+   ```yaml
+   apiVersion: projectcalico.org/v3
+   kind: HostQoSPolicy
+   metadata:
+     name: demo
+   spec:
+     selector: host-qos == 'demo'
+     linkCapacity: 10G
+     resourcePools:
+       - name: storage
+         egress:
+           reservation: 3G
+           match:
+             destination:
+               nets: [10.20.0.0/24]
+       - name: backup
+         egress:
+           reservation: 500M
+           limit: 1G
+           match:
+             protocol: TCP
+             destination:
+               nets: [10.30.0.10/32]
+               ports: [8200]
+   ```
+
+   List pools with narrower matches first: a packet goes to the first pool it matches.
+   To shape traffic arriving at the node, add an `ingress` section to the pool; to mark a pool's packets with DSCP as they leave, set `egress.dscp`.
+   For every field, see [HostQoSPolicy](../../reference/resources/hostqospolicy.mdx).
+
+2. Apply it:
+
+   ```bash
+   kubectl apply -f demo-hqp.yaml
+   ```
+
+## Verify
+
+1. Check that the policy applied:
+
+   ```bash
+   kubectl get hqp demo
+   ```
+
+   ```
+   NAME   READY   REASON    APPLIEDBINDINGS   ERROREDBINDINGS   APPLIEDNODES   AGE
+   demo   True    Applied   2                 0                 2              20s
+   ```
+
+   - `READY` `True` with `REASON` `Applied`: every selected interface is shaped.
+   - `PartiallyApplied`: some interfaces are shaped and some aren't.
+   - `NoBindings`: no host endpoint matches the selector.
+   - Anything else: no interface is shaped.
+
+2. If an interface isn't shaped, read the bindings in the node's status:
+
+   ```bash
+   kubectl get hqns -l projectcalico.org/hostqos-node=worker-1 -o yaml
+   ```
+
+   A binding in `Error` with `CapacityUnknown` is on an interface that doesn't report a speed: set `linkCapacity` in the policy.
+   One with `ReservationsExceedCapacity` doesn't fit the interface, and its message gives the detected speed: lower the policy's limits or reservations, or shape that interface with a different policy.
+   For every other reason, see [Troubleshoot host NIC QoS](host-nic-qos-troubleshooting.mdx).
+
+3. If you omitted `linkCapacity`, check the capacity each interface is shaped to in the `felix_host_nic_qos_link_capacity_bits_per_second` metric; see [Host NIC QoS metrics](../../reference/component-resources/node/felix/prometheus.mdx#host-nic-qos-metrics).
+
+4. Check the shaping with traffic.
+   For the example policy:
+
+   1. On the backup server, `10.30.0.10`, run an iperf3 server on the backup port:
+
+      ```bash
+      iperf3 -s -p 8200
+      ```
+
+   2. On a shaped node, send to it:
+
+      ```bash
+      iperf3 -c 10.30.0.10 -p 8200 -t 20 -P 4
+      ```
+
+      Expect a result just under the limit, such as `950 Mbits/sec`, however fast the link is. Traffic to any other port isn't capped.
+
+## Remove host NIC QoS before a downgrade
+
+A release without host NIC QoS can't remove the shaping a later one programmed, and $[prodname] doesn't remove shaping when it stops.
+So a node downgraded with policies in place keeps shaping its NICs, with nothing in the cluster that shows it.
+
+Before you downgrade to a release without host NIC QoS:
+
+1. Delete every host QoS policy:
+
+   ```bash
+   kubectl delete hostqospolicies --all
+   ```
+
+2. Check that the shaping is gone. No host QoS node statuses should remain, and on a node that was shaped, no interface should have an `htb 1ca1:` root qdisc or an `ifbqos` device:
+
+   ```bash
+   kubectl get hqns
+   tc qdisc show | grep 'htb 1ca1:'
+   ip -br link | grep ifbqos
+   ```
+
+3. Downgrade.
+
+If a node was downgraded with shaping in place, remove it on that node.
+For each shaped interface:
+
+```bash
+IFACE=eth0
+# The root shaping, only if it is host NIC QoS's own.
+tc qdisc show dev $IFACE root | grep -q 'htb 1ca1:' && tc qdisc del dev $IFACE root
+# The ingress redirects (prefs 6912 to 7139, and 7329), then the ingress qdisc if nothing else uses it.
+for pref in $(seq 6912 7139) 7329; do tc filter del dev $IFACE ingress pref $pref 2>/dev/null; done
+tc filter show dev $IFACE ingress | grep -q . || tc qdisc del dev $IFACE ingress
+```
+
+Then remove the devices that ingress shaping used:
+
+```bash
+for dev in $(ip -br link | awk '/^ifbqos/ {print $1}'); do ip link del "$dev"; done
+```
+
+## Next steps
+
+- [Host NIC QoS examples](host-nic-qos-examples.mdx)
+- [Shape live-migration traffic](../kubevirt/live-migration-qos.mdx)
+
+## Additional resources
+
+- [Host NIC QoS](host-nic-qos.mdx)
+- [HostQoSPolicy](../../reference/resources/hostqospolicy.mdx)
+- [HostQoSNodeStatus](../../reference/resources/hostqosnodestatus.mdx)
+- [FelixConfiguration](../../reference/resources/felixconfig.mdx), for the `hostQoSReservationSafetyMargin`, `hostQoSIngressLanes` and `hostQoSRefreshInterval` fields
+- [Troubleshoot host NIC QoS](host-nic-qos-troubleshooting.mdx)

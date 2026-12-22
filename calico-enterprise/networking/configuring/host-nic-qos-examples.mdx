@@ -1,6 +1,6 @@
 ---
-description: Worked HostQoSPolicy examples for storage, WAN edge, partner and AI model traffic on Calico Enterprise host NICs.
-content_type: how-to
+description: Example Calico Enterprise HostQoSPolicy configurations for common situations, from two classes on one NIC to storage, WAN edge, partner and AI model traffic.
+content_type: reference
 lifecycle_status: tech-preview
 lifecycle_feature: Host NIC QoS
 lifecycle_id: host-nic-qos
@@ -8,11 +8,50 @@ lifecycle_id: host-nic-qos
 
 # Host NIC QoS examples
 
-These examples show [host QoS policies](host-nic-qos.mdx) for common situations.
-Each one states the NIC it's sized for. Change the addresses, ports and rates to match your network, and keep each direction's reservations within 75% of the link.
+These are example [host QoS policies](host-nic-qos.mdx) for common situations, each with the situation it's for and what it achieves.
+To apply one, follow [Configure host NIC QoS](host-nic-qos-configure.mdx).
+
+Each example states the NIC it's sized for.
+Change the addresses, ports and rates to match your network, and keep each direction's reservations within 75% of the link.
 Set `linkCapacity` to your NICs' real speed, or omit it to detect it: it replaces the NIC's speed, so a wrong value caps or misshapes all of the interface's traffic. See [Link capacity](host-nic-qos.mdx#link-capacity).
 
-Each example selects host endpoints by a `host-qos` label. Label the host endpoints for the NICs you want to shape; see [Select the interfaces](host-nic-qos.mdx#get-started-two-traffic-classes-on-one-nic).
+Each example selects host endpoints by a `host-qos` label; see [Select the interfaces](host-nic-qos-configure.mdx#select-the-interfaces).
+
+## Two traffic classes on a 10G NIC
+
+**Situation:** nodes send storage traffic to `10.20.0.0/24` and backups to a backup server, `10.30.0.10`, on TCP port 8200, over a 10G NIC.
+
+**Goal:** guarantee storage 3G, and cap the backup at 1G so it can't crowd out anything else.
+
+```yaml
+apiVersion: projectcalico.org/v3
+kind: HostQoSPolicy
+metadata:
+  name: demo
+spec:
+  selector: host-qos == 'demo'
+  linkCapacity: 10G
+  resourcePools:
+    - name: storage
+      egress:
+        reservation: 3G
+        match:
+          destination:
+            nets: [10.20.0.0/24]
+    - name: backup
+      egress:
+        reservation: 500M
+        limit: 1G
+        match:
+          protocol: TCP
+          destination:
+            nets: [10.30.0.10/32]
+            ports: [8200]
+```
+
+- Both pools shape egress only, the traffic the node sends.
+- The backup is guaranteed 500M and never exceeds 1G, even on an idle link.
+- Reservations total 3.5G, so everything else keeps at least 6.5G.
 
 ## Storage and backup on a 25G NIC
 
