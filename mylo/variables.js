@@ -3,7 +3,7 @@
 // so these values don't change with the Calico Enterprise version that shows
 // the pages.
 const mylo = {
-  release: 'v1.0.0',
+  release: 'v1.0.1',
   // Calico Enterprise minor versions this Mylo release supports.
   compat: '3.22, 3.23, and 3.24',
   downloads: 'https://downloads.tigera.io/ee/mylo',
