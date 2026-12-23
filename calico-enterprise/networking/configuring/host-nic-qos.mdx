@@ -1,0 +1,211 @@
+---
+description: Learn how Calico Enterprise host NIC QoS reserves, caps and shares the bandwidth of each node's network interfaces between classes of traffic.
+content_type: explanation
+lifecycle_status: tech-preview
+lifecycle_feature: Host NIC QoS
+lifecycle_id: host-nic-qos
+---
+
+# Host NIC QoS
+
+Host NIC QoS reserves, caps and shares the bandwidth of each node's network interfaces between classes of traffic, so that no one kind of traffic can take over a NIC.
+This page explains how a host QoS policy divides an interface, how bandwidth is shared, and which interfaces and traffic a policy applies to.
+To set it up, see [Configure host NIC QoS](host-nic-qos-configure.mdx).
+
+## Why host NIC QoS
+
+On a busy node, one kind of traffic can use a whole NIC and starve everything else on it:
+
+- CSI storage replication, or a backup job, saturating the link the node's applications use.
+- KubeVirt live migrations copying VM memory as fast as the link allows.
+- AI workloads pulling large models from a registry or object store.
+
+Host NIC QoS lets you divide a NIC into classes of traffic.
+Each class can be guaranteed a minimum bandwidth, capped at a maximum, and given a weight for sharing whatever is spare.
+Traffic you don't classify keeps a guaranteed share of the link.
+
+## How host NIC QoS works
+
+A [`HostQoSPolicy`](../../reference/resources/hostqospolicy.mdx) selects host endpoints by label, and shapes each interface they name.
+It divides each interface into **resource pools**, one per class of traffic.
+For each direction, egress (leaving the node) and ingress (arriving at the node), a pool has:
+
+- **`reservation`**: bandwidth the pool is guaranteed whenever it has traffic to send. Reservations are the only guarantee.
+- **`limit`**: the most the pool can ever use. It defaults to the link's capacity.
+- **`match`**: which traffic belongs to the pool, by address, port, protocol, or DSCP value.
+
+and, for both directions:
+
+- **`shares`**: how the pool competes for spare bandwidth. When pools want more than their reservation at the same time, spare bandwidth is split between them in proportion to their shares. Treat shares as a weighting, not a fixed ratio: how evenly it splits in practice depends on the traffic. Pools with a `match` take spare bandwidth before a pool without one, so shares only weigh pools of the same kind against each other. Shares range from 1 to 100. Keep the ratio between pools small: the larger it is, the longer the smaller pool's packets wait while a larger pool sends its turn.
+
+:::caution
+
+Rates are in bits per second, written as decimal SI quantities: `500M` is 500 Mbit/s and `10G` is 10 Gbit/s.
+Suffixes are case-sensitive, and some mistakes are accepted without an error:
+
+- `500m`, with a lowercase `m`, means 0.5 bit/s: the pool is throttled to almost nothing.
+- A quoted number without a suffix is bits per second: `limit: "128"` is 128 bit/s, not 128 Mbit/s. (An unquoted number is rejected.)
+- `Mi` and `Gi` are binary: `1Gi` is 1,073,741,824 bit/s.
+
+Use `k`, `M`, `G` or `T`, and always write the suffix.
+
+:::
+
+Felix, on each node, programs the shaping into the Linux kernel's traffic control.
+Every `hostQoSRefreshInterval`, 90 seconds by default, it checks each shaped interface and repairs anything changed outside it.
+It doesn't remove the shaping when it stops, so remove your policies before you downgrade to a release without host NIC QoS; see [Remove host NIC QoS before a downgrade](host-nic-qos-configure.mdx#remove-host-nic-qos-before-a-downgrade).
+
+## How bandwidth is shared
+
+Traffic that matches no pool isn't dropped or throttled to zero.
+It's guaranteed whatever bandwidth the pools don't reserve.
+
+To leave room for it, the reservations on one interface, in one direction, can add up to at most 75% of the link's capacity by default.
+The `hostQoSReservationSafetyMargin` field of the [FelixConfiguration](../../reference/resources/felixconfig.mdx) changes that cap.
+
+### What happens to traffic that matches no pool
+
+Every shaped interface has a **default class** that carries all traffic not matched by a pool.
+That includes cluster-essential traffic you didn't classify: the Kubernetes API, kubelet, BGP, DNS.
+
+- Its guaranteed floor is exactly what the pools leave unreserved: the link capacity minus the sum of reservations. With the default 75% cap, that's at least 25% of the link.
+- It can borrow up to the full link. But when bandwidth is spare, pools are served before the default class. Under contention, unmatched traffic gets its floor and little more.
+
+So keep the default 75% cap unless you've classified your infrastructure traffic into a pool of its own.
+
+:::caution
+
+A pool with no `match` in a direction takes **all** of that direction's traffic that an earlier pool hasn't matched, including the Kubernetes API, kubelet, DNS and BGP.
+The same goes for a match that covers the node's own subnet, the whole pod CIDR, or `0.0.0.0/0`.
+Under a tight `limit`, that can cut nodes off from the control plane. Match the traffic you mean to shape, and nothing else.
+
+:::
+
+### Worked example: 10G link, three pools
+
+| Pool | Reservation | Limit | Shares |
+|---|---|---|---|
+| storage | 3G | 8G | 3 |
+| migration | 1G | 4G | 1 |
+| backup | 500M | 2G | 1 |
+| *(default class)* | *5.5G (the rest)* | *10G* | *—* |
+
+Reservations total 4.5G, within the 7.5G cap (10G × 0.75).
+
+- With everything busy, each pool gets at least its reservation and unmatched traffic at least 5.5G.
+- If only storage and migration have more to send, spare bandwidth is split between them about 3:1, until each reaches its limit.
+- Backup never exceeds 2G, even on an idle link.
+
+### Which pool a packet lands in
+
+Pools are checked in the order they're listed, and a packet goes to the first pool whose match it matches.
+List pools with narrower matches before broader ones: a pool matching `10.0.0.0/8` listed above one matching `10.1.0.0/16` takes all of `10.1.0.0/16`'s traffic, and the second pool never sees any.
+
+## Which interfaces a policy shapes
+
+A policy's `selector` matches [host endpoints](../../reference/resources/hostendpoint.mdx) by their own labels.
+Each binding, one host endpoint and one interface, is shaped separately:
+
+- A host endpoint with `interfaceName: eth1` shapes `eth1`.
+- A host endpoint with `interfaceName: "*"`, such as an [automatic host endpoint](../../network-policy/hosts/kubernetes-nodes.mdx), shapes each of the host's physical NICs, and each bond with a physical member. It doesn't shape virtual interfaces such as VLANs, macvlans or veths; to shape one of those, name it in a host endpoint of its own.
+- Interfaces $[prodname] manages itself, such as pod interfaces and tunnel devices, are never shaped.
+- To shape a bond, select the bond, not its members.
+
+If two policies select the same host endpoint, the policy whose name sorts first alphabetically shapes it.
+If two host endpoints that host QoS policies select cover the same interface, the host endpoint whose name sorts first wins.
+The loser reports a collision in its status; see [Troubleshoot host NIC QoS](host-nic-qos-troubleshooting.mdx).
+
+## Egress, ingress, and DSCP marking
+
+Egress shaping controls what the node sends.
+Ingress shaping controls what the node accepts, which slows down a TCP sender, but can't stop traffic from arriving at the NIC.
+
+Ingress shaping uses the `ifb` kernel module, which most Linux distributions include.
+Each interface with ingress pools uses up to two IFB devices: one for pools with a `match`, and one for everything else.
+Everything else is spread over one or more lanes, so a pool without a `match` gets its reservation in total across those lanes, and a single flow in it, or a single flow of unmatched traffic, gets at most (`linkCapacity` minus the ingress reservations of pools with a `match`) divided by the number of lanes.
+By default an interface has 1 lane up to 25G of capacity, and 4 above that, but never more than the NIC's receive queues; the `hostQoSIngressLanes` field of the [FelixConfiguration](../../reference/resources/felixconfig.mdx) changes it.
+For example, at 100G with 4 lanes and 10G reserved by pools with a `match`, one such flow is limited to about 22.5G.
+Give a single flow that needs more its own pool with a `match`.
+
+A pool can also mark the packets it carries with a DSCP value as they leave the node, with `egress.dscp`, so that switches and routers downstream can prioritize them.
+Marking is egress only.
+
+The `qos.projectcalico.org/dscp` annotation, described in [Configure QoS controls](qos-controls.mdx), marks traffic from a pod or host endpoint before it reaches the NIC.
+A pool with `egress.dscp` overwrites that mark on the traffic it matches, and traffic no pool matches keeps the annotation's mark.
+A pool without `egress.dscp` can still match on the annotation's mark, so the annotation can classify traffic and the policy shape it.
+
+## What a match sees
+
+A match sees the headers as they are on the interface:
+
+- On **egress**, after source NAT. Pod traffic that leaves the node with the node's IP has the node's IP as its source, so a pod CIDR in `source.nets` doesn't match it.
+- On **ingress**, before destination NAT, with the iptables and nftables data planes. Traffic to a NodePort service has the node's IP as its destination, so a pod CIDR in `destination.nets` doesn't match it.
+- For traffic that crosses the interface encapsulated, such as pod-to-pod traffic between nodes over VXLAN, IPIP or WireGuard, the match sees the outer header. Ports, pod addresses and the inner packet's DSCP value don't match it.
+
+DSCP survives NAT, so `dscp` is often the most reliable match for translated traffic.
+
+For ingress, `source` is the remote end and `destination` is this node.
+So a service this node listens on is `destination.ports` on ingress and `source.ports` on egress.
+
+## Link capacity
+
+Pools are sized against each interface's capacity.
+
+- If you omit `linkCapacity`, $[prodname] reads each interface's speed from the kernel. For a bond, that's the speed the bond reports: the sum of its active members' speeds in most bonding modes, but only the active member's in `active-backup` mode. It notices when the speed or bond membership changes.
+- An interface that's up but doesn't report a speed, as with some virtio NICs, cloud VM NICs and SR-IOV virtual functions, isn't shaped. Its status says `CapacityUnknown`. Set `linkCapacity` for those.
+- If you set `linkCapacity`, it's used for every interface the policy shapes, whatever the NIC reports.
+
+:::caution
+
+An explicit `linkCapacity` replaces the NIC's real speed. Set it to bandwidth the interface really has.
+
+- Set lower than the NIC's speed, it caps **all** of the interface's traffic in each shaped direction, unmatched traffic included, at `linkCapacity`.
+- Set higher, the policy is applied, but its reservations can't be met, and the floor for unmatched traffic is lost.
+
+If a policy selects NICs of different speeds, omit `linkCapacity`, or use one policy per speed.
+
+:::
+
+Setting `linkCapacity` below the NIC's speed is useful when the link beyond the NIC is the bottleneck, such as a slower WAN uplink: shaping to it keeps the queue on the node, where the pools apply.
+
+With a detected capacity, a pool `limit` above the capacity, or reservations above the cap, mean the policy isn't applied on that interface.
+Its status reports `ReservationsExceedCapacity`.
+So a policy written for 10G NICs, with `linkCapacity` omitted, is refused on a 1G NIC, and that NIC isn't shaped.
+An interface the policy already shapes keeps the shaping it last applied, for example when it renegotiates to a speed the policy doesn't fit, until the policy fits again.
+
+## Status
+
+$[prodname] reports how each policy was applied:
+
+- Each [HostQoSPolicy](../../reference/resources/hostqospolicy.mdx) (`hqp`) has a `Ready` condition, and counts of applied and failed bindings and nodes.
+- A [HostQoSNodeStatus](../../reference/resources/hostqosnodestatus.mdx) (`hqns`), one per policy and host, gives the state of each interface the policy selects on that host, and why one isn't shaped.
+
+## When to use host NIC QoS
+
+Use host NIC QoS when classes of traffic share a node's NIC and one of them can crowd out the others.
+
+- **Per-pod QoS.** [QoS controls](qos-controls.mdx) shape each pod's own interface, so a pod can't be a noisy neighbor. Host NIC QoS shapes the node's NICs, so a class of traffic can't starve the others. They don't conflict, and you can use both.
+- **Network policy on host endpoints.** Host endpoints carry both network policy and host NIC QoS. The two are independent: a host QoS policy doesn't allow or deny anything.
+- **Traffic you can't identify on the wire.** If pod-to-pod traffic between nodes is encapsulated, a match sees only the outer header. Mark the traffic with DSCP at its source and match on that, or shape it by its outer addresses.
+
+### Limits
+
+- Linux nodes only. With the eBPF data plane, programs must attach with TCX; see [Before you begin](host-nic-qos-configure.mdx#before-you-begin).
+- Up to 100 resource pools per policy.
+- Up to 64 entries in each `nets` and `ports` list.
+- A match's lists combine: `source.nets` × `source.ports` × `destination.nets` × `destination.ports` rules, per IP family. A match with 4 networks and 4 ports is 16 rules. A port range can take more than one rule, unless it's aligned like `49152:49215`.
+- One pool's match can have at most 1,024 rules per IP family. A pool over that isn't applied: its bindings report `DataplaneFailure`. Match on DSCP or broader CIDRs instead.
+- Keep each interface's rules, across all pools and both directions, under about 2,000. More works, but each policy change takes longer to apply.
+
+## Next steps
+
+- [Configure host NIC QoS](host-nic-qos-configure.mdx)
+- [Host NIC QoS examples](host-nic-qos-examples.mdx)
+
+## Additional resources
+
+- [HostQoSPolicy](../../reference/resources/hostqospolicy.mdx)
+- [HostQoSNodeStatus](../../reference/resources/hostqosnodestatus.mdx)
+- [Host NIC QoS metrics](../../reference/component-resources/node/felix/prometheus.mdx#host-nic-qos-metrics)
+- [Troubleshoot host NIC QoS](host-nic-qos-troubleshooting.mdx)
+- [Shape live-migration traffic](../kubevirt/live-migration-qos.mdx)
