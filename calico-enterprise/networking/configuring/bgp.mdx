@@ -74,6 +74,10 @@ Significantly changing $[prodname]'s BGP topology, such as changing from full-me
 - [Set a local AS number for a specific BGP peer](#set-a-local-as-number-for-a-specific-bgp-peer)
 - [Configure a BGP filter](#configure-a-bgp-filter)
 - [Configure a BGP peer with a BGP filter](#configure-a-bgp-peer-with-a-bgp-filter)
+- [Configure BFD for a BGP peer](#configure-bfd-for-a-bgp-peer)
+- [Check how a router handles a planned restart](#check-how-a-router-handles-a-planned-restart)
+- [View BFD sessions on a node](#view-bfd-sessions-on-a-node)
+- [Turn off BFD for a BGP peer](#turn-off-bfd-for-a-bgp-peer)
 
 ### Configure a global BGP peer
 
@@ -355,6 +359,173 @@ spec:
     - second-bgp-filter
 ```
 
+### Configure BFD for a BGP peer
+
+Bidirectional Forwarding Detection (BFD) finds a failed path to a BGP peer in about a second, where BGP's own hold timer can take minutes.
+It works with directly connected peers and with multi-hop peers, such as a router's loopback address.
+
+1. If network policy applies to your nodes' host endpoints, allow BFD traffic between the nodes and the peer's address in both directions.
+   The BFD ports are not in the default [failsafe rules](../../reference/host-endpoints/failsafe.mdx).
+
+   | Session | Destination port |
+   | ------- | ---------------- |
+   | Single-hop, for a directly connected peer | UDP 3784 |
+   | Multi-hop, for any other peer | UDP 4784 |
+
+   Allow the same port in any firewall on the path.
+
+1. Turn on BFD for the $[prodname] nodes on the router.
+   For a multi-hop session, $[prodname] sends BFD packets with a time to live (TTL) of 64.
+   If the router enforces a minimum TTL for BFD, make sure that it accepts these packets.
+
+   Each peering uses one BFD session on the router.
+   The number of BFD sessions that a router supports varies by vendor and model, so check that yours supports a session for every node that peers with it.
+
+1. Set `failureDetectionMode: BFD` on the BGPPeer.
+   The following example uses BFD with a router's loopback address:
+
+   ```yaml
+   apiVersion: projectcalico.org/v3
+   kind: BGPPeer
+   metadata:
+     name: tor-loopback
+   spec:
+     peerIP: 203.0.113.10
+     asNumber: 64600
+     failureDetectionMode: BFD
+   ```
+
+   For a multi-hop peer, keep the default `sourceAddress: UseNodeIP`.
+   Multi-hop BFD needs a source address, so it doesn't work with `sourceAddress: None`.
+
+1. [Check how the router handles a planned restart](#check-how-a-router-handles-a-planned-restart), and use the result to choose the settings in the next section.
+
+1. Optional: To change the BFD timers, create a [BFDConfiguration](../../reference/resources/bfdconfig.mdx) resource.
+
+   If $[nodecontainer] has a CPU limit, set a higher `multiplier`.
+   When $[nodecontainer] runs short of CPU, it can stop sending BFD packets for long enough that the router closes a healthy session.
+
+#### Choose the BFD settings
+
+Two choices decide what happens to routes when BFD stops:
+
+- The router's action on a BFD failure decides what happens to the node's routes.
+- The `bfd.failureAction` field of the BGPPeer decides what happens to the router's routes.
+
+*AdminDown* is a standard BFD state that means the session was stopped on purpose.
+By default in `BFD` mode, a node signals AdminDown to its peers before a planned restart of $[nodecontainer], such as an upgrade.
+A router that supports this keeps the BGP session and the node's routes.
+
+Use the following table to choose settings for the node's routes:
+
+| Router behavior | Set on the BGPPeer | Set on the router |
+| --------------- | ------------------ | ----------------- |
+| Keeps the BGP session on AdminDown | Nothing | Close the BGP session on a BFD failure |
+| Closes the BGP session on AdminDown | `bfd.plannedRestartSignal: None` | Close the session for fast failover, or use graceful restart to keep routes through a restart |
+
+In some cases, a router keeps the routes of a node that is gone until the restart time ends, which is 120 seconds by default:
+
+- The node shuts down or leaves the cluster, and the router keeps the BGP session on AdminDown.
+  The node can't tell the router that it isn't coming back.
+- The node fails, and the router uses graceful restart on a BFD failure.
+
+To limit this time, set a shorter `maxRestartTime` on the BGPPeer.
+Keep it longer than $[nodecontainer] takes to restart, or a planned restart also drops the node's routes.
+
+If the router closes the session on a BFD failure, a crash of $[nodecontainer] also drops the node's routes until BGP recovers.
+A crash sends no AdminDown signal.
+
+For the router's routes, choose a `bfd.failureAction`:
+
+| Value | Use it for | Effect on a BFD failure |
+| ----- | ---------- | ----------------------- |
+| `CloseSession` (default) | Hardware routers, whose BFD keeps running when their BGP process restarts | The node removes the peer's routes right away |
+| `GracefulRestart` | Software peers whose BFD stops when their BGP process restarts, and that don't signal AdminDown | The node keeps the peer's routes for the restart time that the peer advertised, even if the peer has failed |
+
+#### Before a planned restart
+
+Check the following before you upgrade $[prodname] or restart $[nodecontainer]:
+
+- Every BGP peer of the node is up.
+  If a peer is down, the node can take up to 240 seconds after the restart to advertise its routes again.
+- The node has recovered from any earlier restart.
+  A second restart during recovery can drop the node's routes.
+
+During the restart, the router shows the node's BFD session as down while the BGP routes stay in place.
+
+### Check how a router handles a planned restart
+
+Before you roll out BFD to all nodes, use one node to find out if your router keeps BGP routes when a peer signals AdminDown.
+
+:::caution
+
+If the router doesn't support AdminDown, this check drops the node's routes for a short time.
+Use a node that has no important workloads.
+
+:::
+
+1. Create a BGPPeer with `failureDetectionMode: BFD` that selects only the test node.
+
+1. [View the BFD sessions on the node](#view-bfd-sessions-on-a-node) and check that the session is `Up`.
+
+1. On the router, note the uptime of the BGP session to the node.
+
+1. Signal AdminDown to the node's peers:
+
+   ```bash
+   kubectl exec -n calico-system <calico-node-pod> -c calico-node \
+       -- birdcl -s /var/run/calico/bird.ctl bfd admin down
+   ```
+
+   Replace `<calico-node-pod>` with the name of the $[nodecontainer] pod on the test node.
+   For an IPv6 peer, use `/var/run/calico/bird6.ctl`.
+
+1. On the router, check the uptime of the BGP session and the routes from the node.
+   Some routers reset the session and restore it in less than a second, so a session that is up isn't enough.
+
+   - If the uptime kept counting and the routes stay, the router supports AdminDown.
+   - If the uptime started again, or the session is down, set `bfd.plannedRestartSignal: None` on the BGPPeer for that router.
+
+1. Delete the $[nodecontainer] pod to return the node to normal.
+   The BFD sessions stay in AdminDown until the pod restarts.
+
+   ```bash
+   kubectl delete pod -n calico-system <calico-node-pod>
+   ```
+
+### View BFD sessions on a node
+
+To list the BFD sessions on a node, run the following command:
+
+```bash
+kubectl exec -n calico-system <calico-node-pod> -c calico-node \
+    -- birdcl -s /var/run/calico/bird.ctl show bfd sessions
+```
+
+Replace `<calico-node-pod>` with the name of the $[nodecontainer] pod on the node.
+For IPv6 peers, use `/var/run/calico/bird6.ctl`.
+
+The output includes the following columns:
+
+- `Interface`: the interface for a single-hop session, or `---` for a multi-hop session.
+- `State`: `Up` when BFD is working.
+  `Down` while BGP is still up can mean that BFD never started, or that the peer signaled AdminDown.
+- `Timeout`: the time that the node takes to detect that the peer is down.
+  It depends on the multiplier that is set on the peer.
+
+If a peering isn't in the list, it doesn't use BFD.
+See [BFD support](../../reference/resources/bgppeer.mdx#bfd-support) for the reasons.
+
+### Turn off BFD for a BGP peer
+
+If you turn off BFD on the BGPPeer first, the router sees a BFD failure and can drop the routes of every node that the BGPPeer selects.
+To keep the routes, turn off BFD on the router first:
+
+1. On the router, remove BFD from the BGP neighbors for your nodes.
+1. On the BGPPeer, remove the `bfd` settings and set `failureDetectionMode: None`.
+
+Follow the same order before you change a BGPPeer in a way that stops BFD, such as setting `sourceAddress: None` on a multi-hop peering.
+
 ## Additional resources
 
 - [Node resource](../../reference/resources/node.mdx)
@@ -362,3 +533,4 @@ spec:
 - [BGP configuration resource](../../reference/resources/bgpconfig.mdx)
 - [BGP peer resource](../../reference/resources/bgppeer.mdx)
 - [BGP filter resource](../../reference/resources/bgpfilter.mdx)
+- [BFD configuration resource](../../reference/resources/bfdconfig.mdx)
