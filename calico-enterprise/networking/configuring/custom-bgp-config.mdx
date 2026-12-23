@@ -51,3 +51,14 @@ kubectl create configmap bird-templates -n tigera-operator --from-file=<path to 
 ```
 
 The created config map will be used to populate the $[prodname] BIRD configuration file templates. If a template with the same name already exists within the node container, it will be overwritten with the contents from the config map.
+
+:::note
+
+Refresh your custom templates when you upgrade from a release before 3.25.
+Starting in 3.25, the `bird.cfg.template` and `bird6.cfg.template` files pass the service IP ranges to the BGPFilter renderer, and calico-node needs that line to render its BIRD configuration.
+With a template copied from an earlier release, calico-node cannot render the configuration, logs an error, and BIRD does not start on that node.
+The calico-node pod never becomes ready, so the upgrade stops at the first node.
+Copy the templates out of the calico-node image of the release you run, for example with `docker run --rm --entrypoint cat <calico-node image> /etc/calico/confd/templates/bird.cfg.template`, apply your changes to that copy, and recreate the ConfigMap.
+See [Withhold service IP ranges from specific peers](advertise-service-ips.mdx#withhold-service-ip-ranges-from-specific-peers).
+
+:::
