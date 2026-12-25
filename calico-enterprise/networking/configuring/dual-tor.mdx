@@ -258,12 +258,18 @@ For a dual ToR setup, LLGR is helpful, as explained in more detail by [this blog
     - `failureDetectionMode: BFDIfDirectlyConnected` to enable BFD, when possible, for
       fast failure detection.
 
-      :::note
+      Keep `sourceAddress: None` on these peerings.
+      Each BGP session then uses the interface address on its own link, and a single-hop BFD session checks that link.
+      With the default, `UseNodeIP`, the session uses the node's stable address, and $[prodname] doesn't treat the ToR as directly connected.
 
-      $[prodname] only supports BFD on directly connected peerings, but
-      in practice nodes are normally directly connected to their ToRs.
+      If a BGP peer isn't on one of the node's links, such as a route reflector beyond the ToRs, use multi-hop BFD.
+      For that peer, create a separate BGPPeer with `failureDetectionMode: BFD` and `sourceAddress: UseNodeIP`, which is the default.
+      Multi-hop BFD needs a source address, so it doesn't work with `sourceAddress: None`.
+      A multi-hop session can run over either plane, so it doesn't detect the failure of one link.
 
-      :::
+      You can also use `failureDetectionMode: BFD` for directly connected ToRs.
+      It creates the same single-hop sessions, and the node also tells its ToRs about a planned restart, so that a ToR that supports it keeps the node's routes.
+      [Check how your ToR routers handle a planned restart](bgp.mdx#check-how-a-router-handles-a-planned-restart) before you use this mode on all nodes.
 
     - `restartMode: LongLivedGracefulRestart` to enable LLGR handling when the node needs
       to be restarted, if your ToR routers support LLGR. If not, we recommend instead

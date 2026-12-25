@@ -26,6 +26,11 @@ spec:
     minimumSendInterval: 100ms
     idleSendInterval: 1m
     multiplier: 5
+  multihop:
+    minimumRecvInterval: 300ms
+    minimumSendInterval: 300ms
+    idleSendInterval: 1s
+    multiplier: 3
 ```
 
 ## BFD configuration definition
@@ -42,8 +47,14 @@ spec:
 | ------- | ------------- | --------------- | ------- | ------- |
 | nodeSelector | Selects one or more nodes to which this resource applies.  | | string                                                | [selector](#selector) |
 | interfaces   | List of per-interface BFD configuration parameters.        | | List of [BFDInterface](#bfdinterface)                 |                       |
+| `multihop` | Timers for BFD sessions with peers that are not directly connected. | | [BFDMultihop](#bfdmultihop) | The defaults of its fields |
+
+Only one BFDConfiguration applies to a node.
+If you need both `interfaces` and `multihop` settings for a node, put them in the same resource.
 
 ### BFDInterface
+
+These timers apply to single-hop BFD sessions, which are sessions with directly connected peers.
 
 | Field   | Description   | Accepted Values | Schema  | Default |
 | ------- | ------------- | --------------- | ------- | ------- |
@@ -51,7 +62,22 @@ spec:
 | minimumRecvInterval | The minimum interval between received BFD packets. Must be a whole number of milliseconds greater than 0. | | string | 10ms |
 | minimumSendInterval | The minimum interval between transmitted BFD packets. Must be a whole number of milliseconds greater than 0. | | string | 100ms |
 | idleSendInterval | The interval between transmitted BFD packets when the BFD peer is idle. Must be a whole number of milliseconds greater than 0. | | string | 1m |
-| multiplier | The number of intervals that must pass without receiving a BFD packet before the peer is considered down. | | string | 5 |
+| multiplier | The number of intervals without a BFD packet from the node before the peer considers the node down. The multiplier on the peer sets how fast the node detects that the peer is down. | | string | 5 |
+
+### BFDMultihop
+
+These timers apply to multi-hop BFD sessions, which are sessions with peers that are not directly connected.
+Multi-hop sessions come from [BGPPeer](bgppeer.mdx) resources with `failureDetectionMode` set to `BFD`.
+If you don't set `multihop`, those sessions use the defaults in this table.
+
+| Field | Description | Accepted Values | Schema | Default |
+| ----- | ----------- | --------------- | ------ | ------- |
+| `minimumRecvInterval` | The minimum interval between received BFD packets. | A whole number of milliseconds, from `1ms` to `1h` | string | 300ms |
+| `minimumSendInterval` | The minimum interval between transmitted BFD packets. | A whole number of milliseconds, from `1ms` to `1h` | string | 300ms |
+| `idleSendInterval` | The interval between transmitted BFD packets while the session is down. | A whole number of milliseconds, from `1ms` to `1h` | string | 1s |
+| `multiplier` | The number of intervals without a BFD packet from the node before the peer considers the node down. The multiplier on the peer sets how fast the node detects that the peer is down. | 1 - 255 | integer | 3 |
+
+With the defaults on both ends, BFD detects a failure in about 0.9 seconds.
 
 ### Selector
 
