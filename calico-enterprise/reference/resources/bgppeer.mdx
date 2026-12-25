@@ -82,12 +82,11 @@ the [node resource](node.mdx).
 ### BGPPeerBFD
 
 These settings apply to every peering of the BGPPeer that uses BFD.
-For help choosing values, see [Configure BFD for a BGP peer](../../networking/configuring/bgp.mdx#configure-bfd-for-a-bgp-peer).
 
 | Field | Description | Accepted Values | Schema | Default |
 | ----- | ----------- | --------------- | ------ | ------- |
-| `failureAction` | What the node does when BFD reports that the peer is down. `CloseSession` closes the BGP session and removes the peer's routes. `GracefulRestart` starts graceful restart for the peer and keeps its routes for the restart time that the peer advertised. | `CloseSession`, `GracefulRestart` | string | `CloseSession` |
-| `plannedRestartSignal` | How the node and the peer tell each other about a planned restart. `AdminDown` means that the node signals the BFD AdminDown state to the peer before $[nodecontainer] stops, and keeps the BGP session when the peer signals AdminDown. `None` means neither. Use `None` for a peer that closes the BGP session when it receives AdminDown. | `AdminDown`, `None` | string | `AdminDown` if `failureDetectionMode` is `BFD`, otherwise `None` |
+| `failureAction` | What the node does when BFD reports that the peer is down. `CloseSession` closes the BGP session and removes the peer's routes right away. `GracefulRestart` keeps the peer's routes for the restart time that the peer advertised, even if the peer has failed. Use `GracefulRestart` for software peers whose BFD stops when their BGP process restarts, and that don't signal AdminDown. | `CloseSession`, `GracefulRestart` | string | `CloseSession` |
+| `plannedRestartSignal` | How the node and the peer tell each other about a planned restart. `AdminDown` means that the node signals the BFD AdminDown state to the peer before the `$[noderunning]` pod stops, and keeps the BGP session when the peer signals AdminDown. `None` means neither. See [BFD and restarts](#bfd-and-restarts). | `AdminDown`, `None` | string | `AdminDown` if `failureDetectionMode` is `BFD`, otherwise `None` |
 
 ### BFD support
 
@@ -103,13 +102,31 @@ The following peerings don't use BFD, even if `failureDetectionMode` is `BFD`:
 - Multi-hop peerings in a VRF, from a BGPPeer with `network`.
 - Peerings with local workloads, from a BGPPeer with `localWorkloadSelector`.
 
-In these cases the BGP session still runs, and $[nodecontainer] logs a warning.
+In these cases the BGP session still runs, and the `$[noderunning]` pod logs a warning.
 
 For a directly connected peer in a VRF, BFD works only if the `net.ipv4.udp_l3mdev_accept` sysctl is set to `1` on the node.
 Otherwise, the BFD session stays down and the BGP session runs without it.
 This sysctl applies to the whole node, so other UDP services that listen on all interfaces can then receive packets from the VRFs too.
 
 The timers for BFD sessions come from the [BFDConfiguration](bfdconfig.mdx) resource.
+
+### BFD and restarts
+
+BFD stops while the `$[noderunning]` pod restarts, and to a router that looks like a failed path.
+The *AdminDown* signal tells the router that the stop is planned.
+What happens to the node's routes in a planned restart depends on the router:
+
+| Router behavior on AdminDown | Setting to use | Result |
+| ---------------------------- | -------------- | ------ |
+| Keeps the BGP session | `plannedRestartSignal: AdminDown`, the default in `BFD` mode | The routes stay, if BGP graceful restart is on in the router |
+| Closes the BGP session | `plannedRestartSignal: None` | The routes drop if the router closes the session on a BFD failure, and stay if it uses graceful restart instead |
+
+Arista EOS 4.37, Cisco IOS XE 17.9, 17.15, and 26.2, BIRD 2.14 and later, and FRR 10.7 and later keep the session.
+FRR 10.6 and earlier closes it, and some switch operating systems include FRR.
+This list comes from source code and from tests with virtual routers, so [check your own router](../../networking/configuring/bgp.mdx#check-how-a-router-handles-a-planned-restart).
+
+If a node shuts down or leaves the cluster, a router that keeps the session on AdminDown also keeps the node's routes until the restart time ends, which is 120 seconds by default.
+To shorten this, set `maxRestartTime` on the BGPPeer, but keep it longer than the `$[noderunning]` pod takes to restart.
 
 ### BGPPassword
 
