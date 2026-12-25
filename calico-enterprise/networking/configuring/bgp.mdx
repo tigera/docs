@@ -381,6 +381,28 @@ It works with directly connected peers and with multi-hop peers, such as a route
    Each peering uses one BFD session on the router.
    The number of BFD sessions that a router supports varies by vendor and model, so check that yours supports a session for every node that peers with it.
 
+1. If your router accepts BFD packets only from source ports 49152 to 65535, change the source port range on each node that peers with it.
+   For example, Cisco IOS XE has this requirement, which comes from RFC 5881.
+
+   By default, $[prodname] can send BFD packets from a lower port.
+   The router then drops the packets, and the BFD session never comes up.
+   To use only ports that the router accepts, run the following command on the node:
+
+   ```bash
+   sudo sysctl -w net.ipv4.ip_local_port_range="49152 65535"
+   ```
+
+   This setting applies to IPv4 and IPv6.
+   It also applies to all other outgoing connections from the node, and leaves fewer ports for them.
+   To keep the setting after a reboot, add it to the node's sysctl configuration.
+
+   If the node already uses BFD, restart $[nodecontainer] on the node so that BFD uses the new range.
+
+1. Turn on BGP graceful restart on the router.
+   Without it, the router drops the node's routes each time $[nodecontainer] restarts, even if the router supports AdminDown.
+   Some routers have it off by default.
+   For example, Cisco IOS XE needs `bgp graceful-restart` in its BGP configuration.
+
 1. Set `failureDetectionMode: BFD` on the BGPPeer.
    The following example uses BFD with a router's loopback address:
 
@@ -414,13 +436,14 @@ Two choices decide what happens to routes when BFD stops:
 
 *AdminDown* is a standard BFD state that means the session was stopped on purpose.
 By default in `BFD` mode, a node signals AdminDown to its peers before a planned restart of $[nodecontainer], such as an upgrade.
-A router that supports this keeps the BGP session and the node's routes.
+A router that supports this keeps the BGP session when it gets the signal.
+BGP graceful restart then keeps the node's routes while $[nodecontainer] restarts.
 
 Use the following table to choose settings for the node's routes:
 
 | Router behavior | Set on the BGPPeer | Set on the router |
 | --------------- | ------------------ | ----------------- |
-| Keeps the BGP session on AdminDown | Nothing | Close the BGP session on a BFD failure |
+| Keeps the BGP session on AdminDown | Nothing | Turn on BGP graceful restart, and close the BGP session on a BFD failure |
 | Closes the BGP session on AdminDown | `bfd.plannedRestartSignal: None` | Close the session for fast failover, or use graceful restart to keep routes through a restart |
 
 In some cases, a router keeps the routes of a node that is gone until the restart time ends, which is 120 seconds by default:
@@ -493,6 +516,24 @@ Use a node that has no important workloads.
    kubectl delete pod -n calico-system <calico-node-pod>
    ```
 
+1. While the pod restarts, check that the node's routes stay on the router.
+   If the router supports AdminDown but drops the routes now, turn on BGP graceful restart on the router.
+
+The following table shows how some router software responds to AdminDown.
+The information comes from tests with virtual routers and from source code, not from hardware routers.
+A hardware router can behave differently, so run the check on your own router too.
+
+| Router software | On AdminDown |
+| --------------- | ------------ |
+| Arista EOS 4.37 | Keeps the BGP session |
+| BIRD 2.14 and later | Keeps the BGP session |
+| Cisco IOS XE 17.9, 17.15, and 26.2 | Keeps the BGP session |
+| FRR 10.7 and later | Keeps the BGP session |
+| FRR 10.6 and earlier | Closes the BGP session |
+
+Some switch operating systems include FRR.
+Check the FRR version in yours.
+
 ### View BFD sessions on a node
 
 To list the BFD sessions on a node, run the following command:
@@ -510,8 +551,12 @@ The output includes the following columns:
 - `Interface`: the interface for a single-hop session, or `---` for a multi-hop session.
 - `State`: `Up` when BFD is working.
   `Down` while BGP is still up can mean that BFD never started, or that the peer signaled AdminDown.
+  If the state stays at `Init`, the node receives BFD packets from the peer, but the peer doesn't receive or accept the node's packets.
+  Check the firewalls, the minimum TTL, and the source port range in [Configure BFD for a BGP peer](#configure-bfd-for-a-bgp-peer).
 - `Timeout`: the time that the node takes to detect that the peer is down.
   It depends on the multiplier that is set on the peer.
+
+The `calicoctl cluster diags` and `calicoctl node diags` commands also collect this output.
 
 If a peering isn't in the list, it doesn't use BFD.
 See [BFD support](../../reference/resources/bgppeer.mdx#bfd-support) for the reasons.
