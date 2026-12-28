@@ -1,0 +1,190 @@
+---
+description: How Calico Enterprise BGP EVPN extends an overlay L2 segment to your data center fabric, when to use it, how traffic flows, and where policy applies.
+content_type: explanation
+lifecycle_status: tech-preview
+lifecycle_feature: BGP EVPN
+---
+
+{/*
+  User story
+  As a network engineer, I want to understand how Calico Enterprise connects an overlay L2 segment to my EVPN fabric, so that I can decide whether it fits my network before I set it up.
+*/}
+
+# About BGP EVPN
+
+BGP EVPN connects a $[prodname] overlay segment to your data center fabric.
+VMs and pods on the segment then share a layer 2 broadcast domain with hosts outside the cluster, with no VLAN on the nodes.
+This page explains when to use it, how traffic flows, where network policy applies, and what changes on your nodes.
+
+## Why BGP EVPN
+
+VMs that move to Kubernetes often have to keep their IP and MAC addresses.
+They also have to stay on the same segment as the servers they talk to.
+A VLAN can do that, but the VLAN must then reach every node that may run the VM.
+That means trunks to every node, and a change on the switches each time a node joins.
+
+Many data centers already run an EVPN fabric, with VXLAN between their switches.
+With BGP EVPN, the cluster joins that fabric as a set of VXLAN endpoints.
+The routers learn where each workload's MAC and IP addresses are, and send its traffic straight to its node.
+When a VM live-migrates, the routers get a new route for it and follow it to the new node.
+
+## Use cases
+
+- **Move VMs to Kubernetes without changing their addresses.**
+  A VM keeps its IP and MAC addresses.
+  It stays on the same segment as the VMs, servers, and appliances that remain outside the cluster.
+  DNS records, firewall rules, and licenses tied to those addresses keep working.
+- **Migrate step by step.**
+  The segment spans the cluster and the rest of your data center.
+  You can move one VM at a time, while the others keep talking to it.
+- **Spread VMs across racks on a routed fabric.**
+  On a leaf-spine fabric where VLANs end at the rack, the segment still reaches every node, because VXLAN only needs IP between nodes.
+- **Live-migrate VMs between racks.**
+  The routers follow a VM to its new node, with no change on the switches.
+- **L2 between workloads only inside the cluster.**
+  An overlay segment works without EVPN too.
+  See [Overlay segments without EVPN](#overlay-segments-without-evpn).
+
+## How BGP EVPN works
+
+An **overlay segment** is an L2Segment with the `Overlay` backing.
+$[prodname] carries its frames between nodes in VXLAN, with the segment's VNI.
+Each node learns where every workload on the segment runs from the datastore, so the segment works inside the cluster on its own.
+Its `evpn` block connects it to your fabric.
+
+**Edge nodes** are the nodes that talk to your routers.
+You choose them with the `projectcalico.org/bgp-edge-node=true` label.
+Each edge node runs the $[prodname] BGP speaker, a pod of the `calico-bgp-speaker` DaemonSet.
+The BGP speaker peers with your routers over BGP, with the L2VPN EVPN address family only.
+Unicast routes stay with BIRD, as before.
+
+Every edge node advertises every workload on every EVPN segment, wherever the workload runs.
+Each route names the workload's own node as its VXLAN next hop.
+
+The routes that the routers send back are not stored in the datastore.
+Each edge node streams them to Typha, and Typha sends them to Felix on every node.
+Felix then programs the node's VXLAN device and bridge.
+
+## How traffic flows
+
+Edge nodes only exchange routes.
+They are never on the path of the segment's traffic.
+
+- **Between two workloads on the same node,** the node's bridge forwards the frame locally.
+- **Between workloads on different nodes,** the sending node wraps the frame in VXLAN.
+  It sends it to the other node's IP address, on UDP port 4789.
+- **From a workload to a host outside the cluster,** the node sends the frame in VXLAN straight to the host's VXLAN endpoint, which the routers announced.
+- **From a host outside the cluster to a workload,** the fabric sends the frame in VXLAN straight to the workload's node.
+- **ARP and unknown traffic:** a node answers ARP itself for any IP address it knows, inside or outside the cluster.
+  Other ARP requests and unknown unicast go in VXLAN to the segment's other nodes and outside VXLAN endpoints.
+
+## Where policy is enforced
+
+$[prodname] network policy applies to workloads on the segment as it does to any pod.
+Policy is enforced at each workload's interface, so it covers traffic from other workloads on the segment and from hosts outside the cluster.
+Select segment workloads by their labels, as usual.
+To select only their interfaces on a segment, use the `projectcalico.org/l2-segment` label, which holds the segment's name.
+Traffic from a host outside the cluster keeps the host's own IP address, so you match it with `nets` or a network set.
+For an example, see [Secure the segment with network policy](configure-evpn.mdx#secure-the-segment-with-network-policy).
+
+## What protects the cluster
+
+- Felix lets VXLAN on a segment's VNI in ahead of host endpoint policy only from cluster nodes.
+  It does the same for the outside VXLAN endpoints that the routers announced for that segment.
+  Any other VXLAN goes through host endpoint policy as usual.
+- The BGP speaker accepts only routes with the segment's VNI and one of its import route targets.
+- Routes that one router sends are never passed on to another router, so the cluster never acts as a transit between routers.
+- EVPN sessions can use a BGP password.
+
+For the full list, see [BGP EVPN support and limitations](../../reference/evpn-support.mdx#security).
+
+## What the routers see
+
+For each workload, the routers get one MAC/IP route, EVPN route type 2, with the workload's MAC and IP address.
+For each segment, they get one inclusive multicast route, EVPN route type 3, per node with a workload on the segment.
+That route tells the fabric where to send broadcast and unknown traffic.
+
+Each route carries a route distinguisher (RD) and one or more route targets:
+
+- The RD is the workload node's IP address, then a suffix that is unique to the segment in the cluster.
+  kube-controllers picks the suffix, unless you set a fixed one.
+- By default, the segment exports and imports one route target: the cluster AS number, then the segment's VNI.
+  For example, it is `64512:10100` for VNI 10100 when BGPConfiguration sets no AS number.
+  You can list your own route targets instead.
+  A segment with no route target to export advertises nothing, but still works inside the cluster.
+
+The routers must hold the full EVPN table for the cluster's route targets.
+Each edge node relies on any one of its sessions to see every route.
+
+## The speaker IP
+
+When BGP is not enabled in the cluster, the BGP speaker uses the node IP.
+
+When BGP is enabled, BIRD already uses the node IP to peer with your routers.
+A router keeps only one session to each neighbor IP address, so the BGP speaker needs its own IP address on each edge node.
+This is the **speaker IP**.
+You set it on the node with an annotation, and point your routers at it.
+Felix adds the IP to the node's interface when it is on the node's subnet.
+
+To keep BIRD off the speaker IP, $[prodname] makes BIRD listen only on the node IP on edge nodes.
+Moving the listener restarts all BIRD protocols on that node, so its BGP sessions flap once.
+This does not happen when the cluster's `bindMode` is already `NodeIP`.
+
+## What happens when a VM moves
+
+When a VM live-migrates, the target node takes over its IP and MAC addresses.
+Every edge node then advertises the MAC route again with a higher MAC Mobility sequence number, and the new node as its next hop.
+The routers follow the higher sequence, so traffic from outside goes to the new node.
+
+A MAC can also move the other way, from the cluster to a host outside it.
+The higher sequence wins in both directions.
+A MAC that keeps moving is frozen as a duplicate, by default after 5 moves in 180 seconds, and $[prodname] raises an alarm.
+
+## What happens when parts fail
+
+Nodes learn the cluster's own workloads from the datastore, not from BGP.
+So traffic between workloads inside the cluster keeps working when edge nodes, routers, or sessions fail.
+
+| Failure | What happens |
+|---|---|
+| A BGP speaker restarts on one edge node | The other edge nodes keep advertising every route. Routers with graceful restart keep the restarted node's routes until its sessions are back |
+| One edge node fails | The other edge nodes keep advertising every route, and the nodes keep every outside route |
+| All edge nodes fail | Routers with graceful restart keep the cluster's routes for the BGP peer's `maxRestartTime`, 120 seconds by default. Without graceful restart, they drop them at once. Nodes keep the outside routes they have for `staleRouteTimeout`, 1 hour by default, then remove them |
+| One router, or one EVPN session, fails | Its routes turn stale. Nodes use a stale route only when no fresh one exists for the same MAC address, and drop it after `staleRouteTimeout` |
+| No edge node reaches Typha | The edge nodes keep advertising, so routers keep the cluster's routes. Nodes keep the outside routes they have for `staleRouteTimeout`. New and moved outside hosts don't reach the nodes until an edge node reaches Typha again |
+| Typha fails | Nodes keep their entries, and the BGP speakers keep their sessions. New moves wait until Typha is back |
+| Felix restarts | The node keeps its forwarding entries while Felix restarts |
+
+## Overlay segments without EVPN
+
+An overlay segment without an `evpn` block gives you L2 between VMs and pods inside the cluster, over any IP network between the nodes.
+Nothing is advertised, so you need no edge nodes, BGP peers, or routers, and BGP does not have to be enabled.
+The BGP speaker runs only on nodes with the edge label, so it does not run at all.
+
+Each node learns where every workload on the segment runs from the datastore.
+It sends the segment's traffic in VXLAN to the other nodes' IP addresses.
+The nodes only need to reach each other on UDP port 4789, and can be in different subnets.
+The segment's addresses get no routes on the nodes, and are never advertised.
+
+Without EVPN, only workloads in the cluster can be on the segment.
+
+## When to use BGP EVPN
+
+| Option | Use it when | Trade-off |
+|---|---|---|
+| BGP EVPN on an overlay segment | Your fabric runs EVPN, and a segment must reach hosts outside the cluster | Needs routers that speak EVPN, and edge nodes. Technology preview |
+| An overlay segment without EVPN | Workloads on the segment only talk to each other | Only workloads in the cluster can be on the segment |
+| L2 bridge on a VLAN | The segment already exists as a VLAN that reaches every node | Needs VLAN trunks to the nodes |
+
+For what this release does and does not support, see [BGP EVPN support and limitations](../../reference/evpn-support.mdx).
+
+## Next steps
+
+- [Connect an overlay segment to your fabric with BGP EVPN](configure-evpn.mdx)
+
+## Additional resources
+
+- [BGP EVPN support and limitations](../../reference/evpn-support.mdx)
+- [Troubleshoot BGP EVPN](troubleshoot.mdx)
+- [About L2 bridge networking](../l2-bridge/about-l2-bridge.mdx)
+- [BGP peer](../../reference/resources/bgppeer.mdx)

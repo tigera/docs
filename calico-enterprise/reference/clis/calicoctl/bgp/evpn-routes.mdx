@@ -1,0 +1,72 @@
+---
+description: Reference for the calicoctl BGP evpn-routes command in Calico Enterprise, which lists the EVPN routes and session states of an edge node's BGP speaker.
+content_type: reference
+lifecycle_status: tech-preview
+lifecycle_feature: BGP EVPN
+---
+
+# calicoctl bgp evpn-routes
+
+The `calicoctl bgp evpn-routes` command lists the EVPN routes that the $[prodname] BGP speaker on an edge node sends to and receives from each router, and the node's EVPN session states.
+It runs a read-only command in the node's `calico-bgp-speaker` pod with `kubectl exec`, so it needs `kubectl` and access to the cluster.
+For a full list of calicoctl commands, see the [calicoctl overview](../overview.mdx).
+
+## Example
+
+```bash
+calicoctl bgp evpn-routes edge-1
+calicoctl bgp evpn-routes edge-1 --router=10.1.0.1 -o json
+```
+
+## Help text
+
+Run `calicoctl bgp evpn-routes --help` to display the help text:
+
+```
+Usage:
+  calicoctl bgp evpn-routes <NODE> [--router=<ROUTER>] [--output=<OUTPUT>] [--config=<CONFIG>] [--allow-version-mismatch]
+
+Options:
+  -h --help                    Show this screen.
+     --router=<ROUTER>         Only this router: its peer IP, EVPNRouter name or BGPPeer name.
+  -o --output=<OUTPUT>         Output format: table or json. [default: table]
+  -c --config=<CONFIG>         Path to the file containing connection configuration in
+                               YAML or JSON format.
+                               [default: /etc/calico/calicoctl.cfg]
+     --allow-version-mismatch  Allow client and cluster versions mismatch.
+
+Description:
+  The bgp evpn-routes command lists the EVPN routes that the Calico BGP speaker on
+  an edge node sends to and receives from each router. Received routes include the
+  stale ones the BGP speaker still uses, with how long each has been stale, and mark
+  echoes of the cluster's own routes. It also lists the node's session states, and
+  the resolution and duplicate mark of each received MAC as the node keeps them.
+  With --router, it lists the MACs that router sent. For the NODE parameter, you can
+  provide either the node name or the name of the node's calico-bgp-speaker pod.
+```
+
+## Options
+
+| Option | Description | Default |
+|---|---|---|
+| `<NODE>` | The edge node, by node name or by the name of its `calico-bgp-speaker` pod. Required. | |
+| `--router` | Only this router, by its peer IP address, EVPNRouter name, or BGPPeer name. | All routers |
+| `-o`, `--output` | The output format: `table` or `json`. | `table` |
+| `-c`, `--config` | The path to the file with the connection configuration, in YAML or JSON. | `/etc/calico/calicoctl.cfg` |
+| `--allow-version-mismatch` | Run even when the calicoctl and cluster versions differ. | |
+
+## What the output shows
+
+- **Sessions.** Each EVPN session of the node, with its state.
+  A session is `Established` only after the router's End-of-RIB, or 60 seconds after it came up.
+- **Routes sent.** The EVPN routes that the node sends to each router.
+- **Routes received.** The EVPN routes that the node receives from each router.
+  A stale route, from a session that went down, shows how long it has been stale.
+  A route to a node's own VXLAN endpoint is marked as an echo of the cluster's own route.
+- **Received MAC addresses.** For each one, how the node resolved it, and whether it is marked as a duplicate.
+
+## Additional resources
+
+- [Troubleshoot BGP EVPN](../../../../networking/evpn/troubleshoot.mdx)
+- [BGP EVPN support and limitations](../../../evpn-support.mdx)
+- [Installing calicoctl](../../../../operations/clis/calicoctl/install.mdx)
