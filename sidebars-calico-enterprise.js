@@ -685,6 +685,7 @@ module.exports = {
         'reference/installation/api',
         'reference/installation/helm_customization',
         'reference/installation/tigerastatus',
+        'reference/installation/host-paths',
         {
           type: 'category',
           label: 'CLIs',
