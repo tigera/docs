@@ -70,21 +70,51 @@ The `tigera-operator` chart does not contain the $[prodname] CRDs, since Helm do
 
 To apply the CRDs yourself:
 
-1. Apply the $[version] CRDs:
+1. Check which CRD mode your cluster uses:
 
    ```bash
-   kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml
+   kubectl get crd ippools.projectcalico.org
    ```
 
-   Or, using the CRD chart:
+   If the command finds the CRD, your cluster uses native v3 CRDs.
+   If it returns `NotFound`, your cluster uses the aggregation API server (v1 CRDs).
+
+1. Apply the $[version] CRDs for your cluster's CRD mode.
+   Apply only the bundle that matches your mode.
+   If the v1 CRDs are present, the operator uses the aggregation API server, so applying them to a native v3 cluster switches its mode.
+
+   - **Native v3 CRDs on Kubernetes 1.36 and later:**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v3_projectcalico_org.yaml
+     ```
+
+   - **Native v3 CRDs on Kubernetes 1.34 or 1.35:**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v3_projectcalico_org-v1beta1.yaml
+     ```
+
+   - **Aggregation API server (v1 CRDs):**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml
+     ```
+
+   Or, use the CRD chart for your mode.
+   For native v3 CRDs, use the `projectcalico/projectcalico.org.v3` chart:
+
+   ```bash
+   helm template calico-crds projectcalico/projectcalico.org.v3 --version $[releaseTitle] | kubectl apply --server-side --force-conflicts -f -
+   ```
+
+   For the aggregation API server, use the `projectcalico/crd.projectcalico.org.v1` chart:
 
    ```bash
    helm template calico-crds projectcalico/crd.projectcalico.org.v1 --version $[releaseTitle] | kubectl apply --server-side --force-conflicts -f -
    ```
 
    :::note
-
-   The commands above apply the v1 CRDs, which is correct for clusters using the aggregation API server (the common case). If your cluster uses native v3 CRDs, substitute `v3_projectcalico_org.yaml` for `v1_crd_projectcalico_org.yaml`, or the `projectcalico/projectcalico.org.v3` chart for `projectcalico/crd.projectcalico.org.v1`.
 
    When templating the v3 chart on Kubernetes 1.36 and later, also add `--api-versions admissionregistration.k8s.io/v1/MutatingAdmissionPolicy`; without it, Helm renders the MutatingAdmissionPolicy resources at `v1beta1`, which Kubernetes 1.36 does not serve.
 
@@ -98,25 +128,49 @@ To apply the CRDs yourself:
 
 ## Upgrading an installation that uses the operator
 
-1. Download the Tigera Operator manifest and custom resource definitions.
+1. Check which CRD mode your cluster uses:
 
    ```bash
-   curl $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml -O
+   kubectl get crd ippools.projectcalico.org
+   ```
+
+   If the command finds the CRD, your cluster uses native v3 CRDs.
+   If it returns `NotFound`, your cluster uses the aggregation API server (v1 CRDs).
+
+1. Download the custom resource definitions for your cluster's CRD mode.
+   Download only the bundle that matches your mode.
+   If the v1 CRDs are present, the operator uses the aggregation API server, so applying them to a native v3 cluster switches its mode.
+
+   - **Native v3 CRDs on Kubernetes 1.36 and later:**
+
+     ```bash
+     curl $[manifestsUrl]/manifests/v3_projectcalico_org.yaml -o calico-crds.yaml
+     ```
+
+   - **Native v3 CRDs on Kubernetes 1.34 or 1.35:**
+
+     ```bash
+     curl $[manifestsUrl]/manifests/v3_projectcalico_org-v1beta1.yaml -o calico-crds.yaml
+     ```
+
+   - **Aggregation API server (v1 CRDs):**
+
+     ```bash
+     curl $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml -o calico-crds.yaml
+     ```
+
+1. Download the Tigera Operator manifest.
+
+   ```bash
    curl $[manifestsUrl]/manifests/tigera-operator.yaml -O
    ```
 
 1. Use the following command to initiate an upgrade.
 
    ```bash
-   kubectl apply --server-side --force-conflicts -f v1_crd_projectcalico_org.yaml
+   kubectl apply --server-side --force-conflicts -f calico-crds.yaml
    kubectl apply --server-side --force-conflicts -f tigera-operator.yaml
    ```
-
-   :::note
-
-   The command above applies the v1 CRDs, which is correct for clusters using the aggregation API server (the common case). If your cluster uses native v3 CRDs, substitute `v3_projectcalico_org.yaml` for `v1_crd_projectcalico_org.yaml` in the command above.
-
-   :::
 
 1. To enable the flow logs API and Calico Whisker (introduced in version 3.30), apply the `Goldmane` and `Whisker` custom resources.
    :::tip

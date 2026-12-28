@@ -44,6 +44,10 @@ and calculate how to take ownership of them. The operator will maintain existing
 
 - Ensure that your $[prodname] installation is configured to use the Kubernetes datastore. If your cluster uses etcdv3 directly, you must follow [the datastore migration procedure](datastore-migration.mdx) before following this document.
 - Migration to $[prodname] $[version] operator-managed installation is supported only from $[prodname] $[version] manifest-based installation
+- Make sure `FELIX_*` environment variables are set only on the `calico-node` container of the `calico-node` DaemonSet.
+  The migration copies them from that container into the default FelixConfiguration.
+  A `FELIX_*` variable on any other container in the DaemonSet, including init containers, stops the migration with an `unexpected env vars` error.
+  If you use `kubectl set env`, pass `-c calico-node` so the variable goes only on that container.
 
 ## How to
 
@@ -55,18 +59,42 @@ Do not edit or delete any resources in the `kube-system` Namespace during the fo
 
 :::
 
-1. Install the Tigera Operator and custom resource definitions.
+1. Check which CRD mode your cluster uses:
 
    ```bash
-   kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml
-   kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/tigera-operator.yaml
+   kubectl get crd ippools.projectcalico.org
    ```
 
-   :::note
+   If the command finds the CRD, your cluster uses native v3 CRDs.
+   If it returns `NotFound`, your cluster uses the aggregation API server (v1 CRDs).
 
-   Due to the large size of the CRD bundle, `kubectl apply` might exceed request limits. Instead, use `kubectl create` or `kubectl replace`.
+1. Apply the custom resource definitions for your cluster's CRD mode.
+   Apply only the bundle that matches your mode.
+   If the v1 CRDs are present, the operator uses the aggregation API server, so applying them to a native v3 cluster switches its mode.
 
-   :::
+   - **Native v3 CRDs on Kubernetes 1.36 and later:**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v3_projectcalico_org.yaml
+     ```
+
+   - **Native v3 CRDs on Kubernetes 1.34 or 1.35:**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v3_projectcalico_org-v1beta1.yaml
+     ```
+
+   - **Aggregation API server (v1 CRDs):**
+
+     ```bash
+     kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/v1_crd_projectcalico_org.yaml
+     ```
+
+1. Install the Tigera Operator.
+
+   ```bash
+   kubectl apply --server-side --force-conflicts -f $[manifestsUrl]/manifests/tigera-operator.yaml
+   ```
 
 1. Trigger the operator to start a migration by creating an `Installation` resource. The operator will auto-detect your existing $[prodname] settings and fill out the spec section.
 
