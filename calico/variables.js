@@ -33,6 +33,11 @@ const variables = {
     'calico/envoy-gateway': 'calico/envoy-gateway',
     'calico/envoy-proxy': 'calico/envoy-proxy',
     'calico/envoy-ratelimit': 'calico/envoy-ratelimit',
+    'calico/istio-install-cni': 'calico/istio-install-cni',
+    'calico/istio-pilot': 'calico/istio-pilot',
+    'calico/istio-proxyv2': 'calico/istio-proxyv2',
+    'calico/istio-ztunnel': 'calico/istio-ztunnel',
+    'calico/third-party-cni-plugins': 'calico/third-party-cni-plugins',
     flannel: 'docker.io/flannelcni/flannel',
   },
 };
