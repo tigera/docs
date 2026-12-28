@@ -31,6 +31,87 @@ defaultFelixConfiguration:
   <if enabled is true: felixConfiguration resource spec fields to configure>
 ```
 
+## Operator deployment settings
+
+These top-level values in the `values.yaml` file configure the `tigera-operator` deployment itself.
+They do not change the $[prodname] components that the operator installs.
+
+| Value | Default | What it sets |
+| --- | --- | --- |
+| `strategy` | `{}` | The `spec.strategy` field of the `tigera-operator` deployment. When it is empty, Kubernetes uses its default `RollingUpdate` strategy. |
+| `containerSecurityContext` | `{}` | The `securityContext` of every container in the `tigera-operator` pod. This includes the `bootstrap-crds` and `create-initial-resources` init containers on OpenShift. When it is empty, no security context is set. |
+| `tolerations` | See below | The tolerations of the `tigera-operator` pod. |
+
+The default `tolerations` list lets the operator run on control plane nodes and on nodes where the network is not ready yet.
+It does not tolerate the taint that `kubectl cordon` adds, so the operator pod is not scheduled onto cordoned nodes.
+
+```yaml
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+  - key: node-role.kubernetes.io/master
+    operator: Exists
+    effect: NoSchedule
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+  - key: node.kubernetes.io/not-ready
+    operator: Exists
+    effect: NoSchedule
+  - key: node.kubernetes.io/network-unavailable
+    operator: Exists
+    effect: NoSchedule
+  - key: node.cloudprovider.kubernetes.io/uninitialized
+    operator: Exists
+    effect: NoSchedule
+```
+
+:::caution
+If you set `tolerations`, your list replaces the default list.
+Helm does not merge the two lists.
+Copy the default tolerations that you still need into your list.
+For example, without the `node.kubernetes.io/not-ready` toleration, the operator cannot start on a new cluster before the pod network is up.
+If you set `tolerations: []`, the operator pod has no tolerations.
+:::
+
+The following example lets the operator run on nodes with a custom `dedicated=infra:NoSchedule` taint and keeps the default tolerations.
+It also hardens the operator containers and lets a rollout remove the old operator pod before the new one is ready.
+
+```yaml
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: infra
+    effect: NoSchedule
+  - key: CriticalAddonsOnly
+    operator: Exists
+  - key: node-role.kubernetes.io/master
+    operator: Exists
+    effect: NoSchedule
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+  - key: node.kubernetes.io/not-ready
+    operator: Exists
+    effect: NoSchedule
+  - key: node.kubernetes.io/network-unavailable
+    operator: Exists
+    effect: NoSchedule
+  - key: node.cloudprovider.kubernetes.io/uninitialized
+    operator: Exists
+    effect: NoSchedule
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  runAsNonRoot: true
+  runAsUser: 10000
+  runAsGroup: 10000
+  readOnlyRootFilesystem: true
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+```
+
 ## Common customizations
 
 Example of common customizations that you might want to configure in you values.yaml for your Helm-based installation:
