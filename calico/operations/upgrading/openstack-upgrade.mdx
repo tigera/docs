@@ -19,15 +19,13 @@ The procedure varies by Linux distribution.
 
 - [Upgrading an OpenStack cluster based on Ubuntu](#upgrading-an-openstack-cluster-based-on-ubuntu)
 
-If you are upgrading from a version earlier than v3.32, you must also run a
-one-time policy data migration after the package upgrade; see
-[Migrating policy data](#migrating-policy-data-when-upgrading-from-earlier-than-v332)
-below.
+If your cluster ever ran a version earlier than v3.32, or a `calicoctl` earlier than v3.32 has written policies, you must also run a one-time policy data migration after the package upgrade.
+See [Migrating policy data](#migrating-policy-data-when-upgrading-from-earlier-than-v332) below.
 
 :::note
 
 Do not use older versions of `calicoctl` after the upgrade.
-This may result in unexpected behavior and data.
+A `calicoctl` earlier than v3.32 stores default-tier policies under the legacy `default.`-prefixed name, which undoes the policy data migration.
 
 :::
 
@@ -76,9 +74,7 @@ This may result in unexpected behavior and data.
    DatastoreType = etcdv3
    ```
 
-   If you need to change the EtcdEndpoints address (e.g. because you've installed a new etcdv3 cluster
-   rather than upgrading your existing etcdv2 cluster), you should update the EtcdEndpoints addresses
-   in `/etcd/calico/felix.cfg` at this point.
+   If you need to change the `EtcdEndpoints` address, update it in `/etc/calico/felix.cfg` at this point.
 
 1. On all control nodes, update packages:
 
@@ -90,10 +86,16 @@ This may result in unexpected behavior and data.
 
    - `calico-common`
    - `calico-control`
+   - `calico-resync`
    - `networking-calico`
    - `openstack-neutron`
      <br />
      <br />
+
+1. On all control nodes, remove `resync_interval_secs` and `resync_max_interval_secs` from the `[calico]` section of `/etc/neutron/neutron.conf`, if they are set.
+   These options no longer have any effect.
+   Remove them rather than change their values.
+   If `fatal_deprecations = true` is set in the `[DEFAULT]` section, `neutron-server` fails to start while either option is set.
 
 1. On all control nodes, restart `neutron-server`:
 
@@ -101,16 +103,9 @@ This may result in unexpected behavior and data.
    sudo systemctl restart neutron-server
    ```
 
-1. If you ran `calico-upgrade` earlier to migrate non-openstack data, on the control node run:
-
-   ```
-   calico-upgrade complete
-   ```
-
 1. Remove any existing `calicoctl` instances and [install the new `calicoctl`](../calicoctl/install.mdx).
 
-1. If you are upgrading from a version earlier than v3.32, run the
-   [policy data migration](#migrating-policy-data-when-upgrading-from-earlier-than-v332).
+1. If your cluster ever ran a version earlier than v3.32, or a `calicoctl` earlier than v3.32 has written policies, run the [policy data migration](#migrating-policy-data-when-upgrading-from-earlier-than-v332).
 
 1. Congratulations! You have upgraded to $[prodname] $[version].
 
@@ -119,14 +114,12 @@ This may result in unexpected behavior and data.
 1. On all nodes, change the location of the $[prodname] packages to point to the $[version] repo:
 
    ```
-   sudo bash -c 'cat > /etc/apt/sources.list.d/project-calico-calico-X_X-trusty.list' << EOF
-   deb http://ppa.launchpad.net/project-calico/calico-X.X/ubuntu trusty main
-   # deb-src http://ppa.launchpad.net/project-calico/calico-X.X/ubuntu trusty main
-   EOF
+   sudo add-apt-repository --remove ppa:project-calico/calico-X.X
+   sudo add-apt-repository ppa:project-calico/calico-Y.Y
    ```
 
-   Replace `X_X` and `X.X` with the version you're upgrading to, with no leading `v`, written with an
-   underscore and a dot respectively. Also replace `trusty` with the code name of your Ubuntu version.
+   Replace `X.X` with the version you're upgrading from and `Y.Y` with the version you're upgrading to,
+   each written as major and minor numbers only, with no leading `v`.
 
 1. On all compute nodes, update packages:
 
@@ -134,8 +127,9 @@ This may result in unexpected behavior and data.
    sudo apt-get update
    sudo apt-get install calico-compute calico-felix calico-common \
                         networking-calico calico-dhcp-agent
-
    ```
+
+   Installing the packages restarts Felix and the $[prodname] DHCP agent.
 
 1. Use the following command on the compute nodes to confirm that Felix has upgraded to $[version].
 
@@ -151,16 +145,19 @@ This may result in unexpected behavior and data.
    DatastoreType = etcdv3
    ```
 
-   If you need to change the EtcdEndpoints address (e.g. because you've installed a new etcdv3 cluster
-   rather than upgrading your existing etcdv2 cluster), you should update the EtcdEndpoints addresses
-   in `/etcd/calico/felix.cfg` at this point.
+   If you need to change the `EtcdEndpoints` address, update it in `/etc/calico/felix.cfg` at this point.
 
 1. On all control nodes, update packages:
 
    ```
    sudo apt-get update
-   sudo apt-get install calico-control calico-common networking-calico
+   sudo apt-get install calico-control calico-common calico-resync networking-calico
    ```
+
+1. On all control nodes, remove `resync_interval_secs` and `resync_max_interval_secs` from the `[calico]` section of `/etc/neutron/neutron.conf`, if they are set.
+   These options no longer have any effect.
+   Remove them rather than change their values.
+   If `fatal_deprecations = true` is set in the `[DEFAULT]` section, `neutron-server` fails to start while either option is set.
 
 1. On all control nodes, restart `neutron-server`:
 
@@ -168,20 +165,16 @@ This may result in unexpected behavior and data.
    sudo service neutron-server restart
    ```
 
-1. If you ran `calico-upgrade` earlier to migrate non-openstack data, on the control node run:
-
-   ```
-   calico-upgrade complete
-   ```
-
 1. Remove any existing `calicoctl` instances and [install the new `calicoctl`](../calicoctl/install.mdx).
 
-1. If you are upgrading from a version earlier than v3.32, run the
-   [policy data migration](#migrating-policy-data-when-upgrading-from-earlier-than-v332).
+1. If your cluster ever ran a version earlier than v3.32, or a `calicoctl` earlier than v3.32 has written policies, run the [policy data migration](#migrating-policy-data-when-upgrading-from-earlier-than-v332).
 
 1. Congratulations! You have upgraded to $[prodname] $[version].
 
 ## Migrating policy data when upgrading from earlier than v3.32
+
+Run this migration if your cluster ever ran a version earlier than v3.32, or if a `calicoctl` earlier than v3.32 has written policies since you last ran it.
+The migration is safe to run again.
 
 In $[prodname] v3.32, the naming convention for policies stored in the etcd
 datastore changed: policies in the default tier are now stored under their
