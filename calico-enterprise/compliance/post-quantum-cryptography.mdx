@@ -1,0 +1,188 @@
+---
+description: Check which Calico Enterprise connections use post-quantum cryptography, require TLS 1.3, issue ML-DSA certificates, and see the remaining gaps.
+title: Prepare for post-quantum cryptography
+content_type: how-to
+---
+
+# Prepare for post-quantum cryptography
+
+{/* As a security architect, I want to know what Calico Enterprise protects against quantum attacks, what I can configure, and what is still missing, so that I can plan my migration. */}
+
+This guide shows what $[prodname] does today to protect its traffic with post-quantum cryptography (PQC), what you can configure, and which gaps remain.
+
+There are two separate risks:
+
+| Risk | When it matters | Protection | Status in $[prodname] |
+|---|---|---|---|
+| Traffic recorded today is decrypted later | Now | Post-quantum key exchange (`X25519MLKEM768`) | On by default for connections that use TLS 1.3 |
+| Certificates are forged | When a capable quantum computer exists | Post-quantum certificates (ML-DSA) | Opt-in, with [limitations](#gaps) |
+
+Start with key exchange.
+Certificates don't protect traffic that was already recorded, so you can move to ML-DSA certificates later without losing protection.
+
+## Gaps
+
+These connections aren't fully post-quantum yet.
+The rows for ML-DSA apply only if you [switch to ML-DSA certificates](#issue-ml-dsa-certificates).
+
+| Gap | What you can do today | Closed by |
+|---|---|---|
+| WireGuard encryption between nodes uses Curve25519 only | Encrypt sensitive traffic in the application, with TLS 1.3 and `X25519MLKEM768` | No fix is planned yet |
+| Istio ambient mode doesn't offer a setting for post-quantum key exchange | Same as for WireGuard | No release is planned yet |
+| Post-quantum key exchange can't be required, only preferred: a client that doesn't support it falls back to a classical key exchange | [Require TLS 1.3](#require-tls-13) and update clients | No release is planned yet |
+| ML-DSA: Elasticsearch can't load ML-DSA keys, so log storage and the features that use it stop working | Keep the default RSA certificates on clusters with log storage | ML-DSA support in Elasticsearch and Java |
+| ML-DSA: Kubernetes 1.37 and earlier can't connect to $[prodname] API servers and webhooks, or run HTTPS health probes | Keep the default RSA certificates | Kubernetes 1.38 |
+| ML-DSA: managed clusters earlier than $[prodname] 3.24 EP3 can't send logs to the management cluster | Upgrade managed clusters first | $[prodname] 3.24 EP3 on the managed cluster |
+| ML-DSA: non-cluster hosts can't be set up | Keep the default RSA certificates | No release is planned yet |
+| ML-DSA: some browsers can't open the web console | Provide an RSA or ECDSA [`manager-tls` certificate](../operations/comms/index.mdx) | Browser support |
+| ML-DSA: `certificateManagement` supports only RSA and ECDSA | Replace the operator's certificate authority (CA) instead | No release is planned yet |
+
+## Require TLS 1.3
+
+Post-quantum key exchange works only with TLS 1.3.
+By default, $[prodname] components also accept TLS 1.2.
+
+1. Set the minimum TLS version in the Installation resource:
+
+   ```bash
+   kubectl patch installation default --type=merge \
+       -p '{"spec":{"tlsMinVersion":"VersionTLS13"}}'
+   ```
+
+   The affected components restart.
+
+1. If you use Calico Ingress Gateway, set the minimum version on each Gateway with a ClientTrafficPolicy:
+
+   ```yaml
+   apiVersion: gateway.envoyproxy.io/v1alpha1
+   kind: ClientTrafficPolicy
+   metadata:
+     name: require-tls13
+     namespace: <gateway-namespace>
+   spec:
+     targetRefs:
+       - group: gateway.networking.k8s.io
+         kind: Gateway
+         name: <gateway-name>
+     tls:
+       minVersion: "1.3"
+   ```
+
+   Replace the following:
+
+   - `<gateway-namespace>`: the namespace of the Gateway.
+   - `<gateway-name>`: the name of the Gateway.
+
+`tlsMinVersion` applies to the components that Tigera builds.
+It doesn't change the versions that Elasticsearch, Kibana, Prometheus, Alertmanager, Dex, or Istio accept.
+
+If your release doesn't have `tlsMinVersion` (earlier than 3.24 EP3), list only TLS 1.3 cipher suites instead, which has the same effect:
+
+```bash
+kubectl patch installation default --type=merge \
+    -p '{"spec":{"tlsCipherSuites":[{"name":"TLS_AES_256_GCM_SHA384"},{"name":"TLS_CHACHA20_POLY1305_SHA256"},{"name":"TLS_AES_128_GCM_SHA256"}]}}'
+```
+
+### Verify the key exchange
+
+Use OpenSSL 3.5 or later, which supports post-quantum algorithms.
+
+1. Forward a local port to the web console:
+
+   ```bash
+   kubectl port-forward -n calico-system service/calico-manager 9443:9443
+   ```
+
+1. In a second terminal, check the negotiated key exchange:
+
+   ```bash
+   openssl s_client -connect localhost:9443 </dev/null 2>/dev/null | grep "Negotiated TLS1.3 group"
+   ```
+
+   The output is similar to the following:
+
+   ```
+   Negotiated TLS1.3 group: X25519MLKEM768
+   ```
+
+1. Check that TLS 1.2 is refused:
+
+   ```bash
+   openssl s_client -connect localhost:9443 -tls1_2 </dev/null 2>&1 | grep alert
+   ```
+
+   The output contains a `protocol version` alert, or a `handshake failure` alert if you set `tlsCipherSuites`.
+
+## Issue ML-DSA certificates
+
+By default, the Tigera Operator signs component certificates with an RSA certificate authority (CA), stored in the `tigera-ca-private` secret.
+Starting with $[prodname] 3.25 EP2, you can replace it with an ML-DSA-65 CA, and the operator then issues ML-DSA-65 certificates.
+There's no other setting to change.
+
+:::warning
+
+An ML-DSA CA breaks the components listed in [Gaps](#gaps), including log storage.
+The operator doesn't check for this.
+Try it on a test cluster first.
+
+:::
+
+You need OpenSSL 3.5 or later.
+
+1. Back up the current CA:
+
+   ```bash
+   kubectl get secret tigera-ca-private -n tigera-operator \
+       -o jsonpath='{.data.tls\.crt}' | base64 -d > rsa-ca.crt
+   kubectl get secret tigera-ca-private -n tigera-operator \
+       -o jsonpath='{.data.tls\.key}' | base64 -d > rsa-ca.key
+   ```
+
+1. Create an ML-DSA-65 key in the seed-only format.
+   The operator can't read the format that OpenSSL writes by default.
+
+   ```bash
+   openssl genpkey -algorithm ML-DSA-65 \
+       -provparam ml-dsa.output_formats=seed-only -out mldsa-ca.key
+   ```
+
+1. Create the CA certificate.
+   Keep the common name `tigera-operator-signer`, because the operator renews only the certificates whose issuer name starts with it.
+
+   ```bash
+   openssl req -x509 -new -key mldsa-ca.key -days 3650 \
+       -subj "/CN=tigera-operator-signer" \
+       -addext "keyUsage=critical,digitalSignature,keyCertSign,cRLSign" \
+       -out mldsa-ca.crt
+   ```
+
+1. Replace the CA:
+
+   ```bash
+   kubectl create secret generic tigera-ca-private -n tigera-operator \
+       --from-file=tls.crt=mldsa-ca.crt \
+       --from-file=tls.key=mldsa-ca.key \
+       --dry-run=client -o yaml | kubectl replace -f -
+   ```
+
+   The operator reissues the certificates that it manages, and the affected components restart.
+   Certificates that you provided yourself don't change.
+
+1. After the components restart, check the signature algorithm of a new certificate:
+
+   ```bash
+   kubectl get secret typha-certs -n calico-system \
+       -o jsonpath='{.data.tls\.crt}' | base64 -d | \
+       openssl x509 -noout -text | grep "Signature Algorithm"
+   ```
+
+   The output shows `ML-DSA-65`.
+
+To go back to RSA, repeat the step that replaces the CA with `rsa-ca.crt` and `rsa-ca.key`.
+Store both CA keys securely, and delete the local copies when you no longer need them.
+
+## Additional resources
+
+- [Provide TLS certificates for Calico components](../operations/comms/index.mdx)
+- [Encrypt data in transit with WireGuard](encrypt-cluster-pod-traffic.mdx)
+- [Installation API reference](../reference/installation/api.mdx)
