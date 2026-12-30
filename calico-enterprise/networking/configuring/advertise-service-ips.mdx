@@ -77,6 +77,7 @@ If your $[prodname] deployment is configured to peer with BGP routers outside th
 - [Advertise service external IP addresses](#advertise-service-external-ip-addresses)
 - [Advertise service load balancer IP addresses](#advertise-service-load-balancer-ip-addresses)
 - [Exclude certain nodes from advertisement](#exclude-certain-nodes-from-advertisement)
+- [Withhold service IP ranges from specific peers](#withhold-service-ip-ranges-from-specific-peers)
 
 ### Advertise service cluster IP addresses
 
@@ -259,10 +260,67 @@ For example, to exclude the node `control-plane-01` from service advertisement, 
 kubectl label node control-plane-01 node.kubernetes.io/exclude-from-external-load-balancers=true
 ```
 
+### Withhold service IP ranges from specific peers
+
+By default, every BGP peer receives every service IP range listed on the BGPConfiguration.
+To prevent some service IP types from being advertised to a particular peer, attach a [BGPFilter](../../reference/resources/bgpfilter.mdx) with a `services` rule to that peer.
+The rule names a range type: `ClusterIP`, `ExternalIP`, or `LoadBalancerIP`.
+It matches every CIDR of that type on the BGPConfiguration, plus those for services with the `projectcalico.org/AdvertiseClusterIP=true` annotation.
+
+1. Create a filter with one `Reject` rule for each range type you want to withhold.
+   This example withholds all three types:
+
+   ```bash
+   kubectl apply -f - <<EOF
+   apiVersion: projectcalico.org/v3
+   kind: BGPFilter
+   metadata:
+     name: no-service-ips
+   spec:
+     exportV4:
+       - action: Reject
+         services:
+           type: ClusterIP
+       - action: Reject
+         services:
+           type: ExternalIP
+       - action: Reject
+         services:
+           type: LoadBalancerIP
+   EOF
+   ```
+
+   For a dual-stack cluster, add the same rules under `exportV6`.
+   A rule in `exportV4` matches only the IPv4 CIDRs of its type, and a rule in `exportV6` only the IPv6 CIDRs.
+
+1. Add the filter to the `filters` list of each relevant BGPPeer:
+
+   ```yaml
+   apiVersion: projectcalico.org/v3
+   kind: BGPPeer
+   metadata:
+     name: untrusted-vrf
+   spec:
+     peerIP: 10.128.0.76
+     asNumber: 64512
+     filters:
+       - no-service-ips
+   ```
+
+   Filters run in list order and rules in rule order, and the first match wins.
+   Peers without the filter and the node-to-node mesh aren't affected.
+
+:::warning[Version skew]
+
+An older calico-node drops the `services` field and renders the rule as a plain `Reject` or `Accept` with no condition.
+The peer then receives nothing, or every route, from that node.
+Before you downgrade, replace each `services` rule with a `cidr` rule that lists the same CIDRs with `matchOperator: In`, so the peer keeps receiving the same routes on the old version.
+
+:::
+
 ### Fine-grained IP range advertisement
 
-The [BGPFilter](../../reference/resources/bgpfilter.mdx) resource in conjunction with BGPPeer resource can be used for fine-grained control over which routes
-and IP ranges are exported or imported to or from the specified peers respectively.
+The [BGPFilter](../../reference/resources/bgpfilter.mdx) resource can also be used for per-CIDR control over which routes and IP ranges are exported to or imported from specific BGP peers, as well as for withholding certain types of service IP.
 
 ## Tutorial
 
