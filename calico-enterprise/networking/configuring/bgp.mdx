@@ -359,7 +359,7 @@ spec:
 
 ### Configure BFD for a BGP peer
 
-Bidirectional Forwarding Detection (BFD) finds a failed path to a BGP peer in about a second, where BGP's own hold timer can take minutes.
+Bidirectional Forwarding Detection (BFD) finds a failed path to a BGP peer in about a second with the default timers, where BGP's own hold timer can take minutes.
 It works with directly connected peers and with multi-hop peers, such as a router's loopback address.
 
 1. On the router, turn on BFD and BGP graceful restart for your nodes.
@@ -418,6 +418,13 @@ Test your router with one node before you use BFD on all of them.
 
 1. [Configure BFD](#configure-bfd-for-a-bgp-peer) between the router and one test node, and check that the session is `Up`.
    Use a node that has no important workloads, because its routes can drop for a short time.
+
+   If a [global BGPPeer](#configure-a-global-bgp-peer) already covers the router, a separate BGPPeer for the test node has no effect.
+   Set `failureDetectionMode: BFD` on the global BGPPeer instead, and on the router, turn on BFD for the test node only.
+   The other nodes keep their BGP sessions and run without BFD.
+
+1. Make sure that the router logs changes to its BGP sessions.
+   For example, FRR might need the `bgp log-neighbor-changes` setting.
 
 1. Restart the `$[noderunning]` pod on the test node, and watch the node's routes on the router:
 
