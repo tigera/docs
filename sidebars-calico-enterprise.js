@@ -536,6 +536,7 @@ module.exports = {
           ],
         },
         'compliance/encrypt-cluster-pod-traffic',
+        'compliance/post-quantum-cryptography',
         'compliance/configure-http-proxy',
       ],
     },
