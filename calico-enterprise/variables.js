@@ -18,7 +18,7 @@ const variables = {
   prodnameWindows: 'Calico Enterprise for Windows',
   prodnamedashWindows: 'calico-enterprise-for-windows',
   downloadsurl: 'https://downloads.tigera.io',
-  nodecontainer: 'cnx-node',
+  nodecontainer: 'node',
   noderunning: 'calico-node',
   rootDirWindows: 'C:\\TigeraCalico',
   registry: 'gcr.io/unique-caldron-775/cnx/', // Change to 'quay.io/' for new release

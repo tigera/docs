@@ -74,6 +74,8 @@ Significantly changing $[prodname]'s BGP topology, such as changing from full-me
 - [Set a local AS number for a specific BGP peer](#set-a-local-as-number-for-a-specific-bgp-peer)
 - [Configure a BGP filter](#configure-a-bgp-filter)
 - [Configure a BGP peer with a BGP filter](#configure-a-bgp-peer-with-a-bgp-filter)
+- [Configure BFD for a BGP peer](#configure-bfd-for-a-bgp-peer)
+- [Check how a router handles a planned restart](#check-how-a-router-handles-a-planned-restart)
 
 ### Configure a global BGP peer
 
@@ -355,6 +357,95 @@ spec:
     - second-bgp-filter
 ```
 
+### Configure BFD for a BGP peer
+
+Bidirectional Forwarding Detection (BFD) finds a failed path to a BGP peer in about a second with the default timers, where BGP's own hold timer can take minutes.
+It works with directly connected peers and with multi-hop peers, such as a router's loopback address.
+
+1. On the router, turn on BFD and BGP graceful restart for your nodes.
+   Graceful restart keeps a node's routes while its `$[noderunning]` pod restarts.
+
+   Routers limit how many BFD sessions they support, and each node that peers with the router uses one.
+   For a multi-hop peer, make sure that the router accepts BFD packets with a time to live (TTL) of 64.
+
+1. Allow BFD traffic between the nodes and the router in both directions.
+   Directly connected peers use UDP port 3784, and multi-hop peers use UDP port 4784.
+   If network policy applies to your nodes' host endpoints, also allow the port to and from the router's address there.
+   It isn't in the default [failsafe rules](../../reference/host-endpoints/failsafe.mdx).
+
+1. Set `failureDetectionMode: BFD` on the BGPPeer.
+   The following example uses BFD with a router's loopback address:
+
+   ```yaml
+   apiVersion: projectcalico.org/v3
+   kind: BGPPeer
+   metadata:
+     name: tor-loopback
+   spec:
+     peerIP: 203.0.113.10
+     asNumber: 64600
+     failureDetectionMode: BFD
+   ```
+
+   To choose what happens to routes on a failure or a restart, see [BFD settings for a BGP peer](../../reference/resources/bgppeer.mdx#bgppeerbfd).
+   To change the timers, see [BFD configuration](../../reference/resources/bfdconfig.mdx).
+
+1. Check that the BFD session is `Up` on a node:
+
+   ```bash
+   kubectl exec -n calico-system <calico-node-pod> -c calico-node \
+       -- birdcl -s /var/run/calico/bird.ctl show bfd sessions
+   ```
+
+   Replace `<calico-node-pod>` with the name of the `$[noderunning]` pod on the node.
+   For an IPv6 peer, use `/var/run/calico/bird6.ctl`.
+
+   If the state stays at `Init`, the router doesn't receive or accept the node's packets, so check the port and the TTL.
+   If the peer isn't in the list, see [BFD support](../../reference/resources/bgppeer.mdx#bfd-support).
+
+:::note
+
+To turn off BFD, remove it on the router first, and then on the BGPPeer.
+In the other order, the router sees a BFD failure and can drop the routes of every node that the BGPPeer selects.
+
+:::
+
+### Check how a router handles a planned restart
+
+In `BFD` mode, a node sends its peers a signal called *AdminDown* before a planned restart, such as an upgrade.
+The router should then keep the node's routes, but some routers close the BGP session and drop them.
+Test your router with one node before you use BFD on all of them.
+
+1. [Configure BFD](#configure-bfd-for-a-bgp-peer) between the router and one test node, and check that the session is `Up`.
+   Use a node that has no important workloads, because its routes can drop for a short time.
+
+   If a [global BGPPeer](#configure-a-global-bgp-peer) already covers the router, a separate BGPPeer for the test node has no effect.
+   Set `failureDetectionMode: BFD` on the global BGPPeer instead, and on the router, turn on BFD for the test node only.
+   The other nodes keep their BGP sessions and run without BFD.
+
+1. Make sure that the router logs changes to its BGP sessions.
+   For example, FRR might need the `bgp log-neighbor-changes` setting.
+
+1. Restart the `$[noderunning]` pod on the test node, and watch the node's routes on the router:
+
+   ```bash
+   kubectl delete pod -n calico-system <calico-node-pod>
+   ```
+
+   Replace `<calico-node-pod>` with the name of the pod.
+
+1. In the router's log, find out why the BGP session to the node closed.
+   The session always closes when the pod stops, and it can close more than once, so check every reason.
+
+   - If one of the reasons is BFD, set `bfd.plannedRestartSignal: None` on the BGPPeer for that router.
+     Do this even if you didn't see the routes drop, because some routers restore them in less than a second.
+   - If none of the reasons is BFD, but the routes dropped, turn on BGP graceful restart on the router.
+
+1. If you changed a setting, wait five minutes, and then test again.
+   If the pod restarts again too soon, the routes can drop with any setting.
+
+For the results to expect with each setting, see [BFD and restarts](../../reference/resources/bgppeer.mdx#bfd-and-restarts).
+
 ## Additional resources
 
 - [Node resource](../../reference/resources/node.mdx)
@@ -362,3 +453,4 @@ spec:
 - [BGP configuration resource](../../reference/resources/bgpconfig.mdx)
 - [BGP peer resource](../../reference/resources/bgppeer.mdx)
 - [BGP filter resource](../../reference/resources/bgpfilter.mdx)
+- [BFD configuration resource](../../reference/resources/bfdconfig.mdx)
